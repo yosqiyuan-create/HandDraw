@@ -130,8 +130,9 @@ Android は、**同じ署名キーで作った APK でないと上書きイン�
   - `HANDDRAW_KEYSTORE_PASSWORD`：キーストアのパスワード
   - `HANDDRAW_KEY_ALIAS`：キーの名前（`handdraw`）
   - `HANDDRAW_KEY_PASSWORD`：キーのパスワード
-- キーストアファイルとパスワードの**控えは、リポジトリの外**（Claude のプロジェクトのファイル置き場 `handdraw-signing/`）に置いてあります。**パソコンや USB メモリなど、別の場所にもコピーして保管してください。**
-- **キーを無くすと、今のアプリを上書き更新できなくなります。** GitHub の Secrets は後から中身を見られないので、控えが唯一の元です。
+- キーストアファイルとパスワードの**控えは、リポジトリの外**に置きます。**キーファイル（`handdraw-release.jks`）は Mac の安全な場所**（例：書類フォルダの中の鍵用フォルダと、USB メモリなどの予備）に、**パスワードはパスワード管理の場所**（iCloud キーチェーンのパスワードアプリなど）に保管してください。パスワードやキーの中身を、このリポジトリや README に書いてはいけません。
+- **キーを無くすと、このアプリは二度と上書き更新できなくなります。** 新しいキーで作った APK は上書きできず、入れ直すとノートも消えます。GitHub の Secrets は後から中身を見られないので、手元の控えが唯一の元です。
+- 固定キーの指紋（SHA-256）は `63:6E:48:FD:FA:1C:46:31:7F:FD:B8:C3:E5:64:63:D4:53:18:1F:85:95:0E:94:68:32:92:B5:81:5C:96:2B:A3` です。ビルドの「Verify signature」がこの指紋を確かめ、違えばリリースを作りません。
 - 自分のパソコンでビルドする時は、環境変数 `HANDDRAW_KEYSTORE`（ファイルの場所）、`HANDDRAW_KEYSTORE_PASSWORD`、`HANDDRAW_KEY_ALIAS`、`HANDDRAW_KEY_PASSWORD` を設定して `./gradlew assembleRelease` を実行します。
 
 ## GitHub に上げて APK を作る手順（最初の1回）
@@ -139,16 +140,17 @@ Android は、**同じ署名キーで作った APK でないと上書きイン�
 APK のビルドは GitHub Actions（GitHub の自動処理）で行います。
 
 1. **ソースを上げる**：この ZIP を「git up」で GitHub に上げます（リポジトリ名は `version.json` の `HandDraw` になります）。
-2. **ビルド設定を入れる**：git up は `.github/workflows/` を扱えないので、ここだけ GitHub の画面で作ります。
-   1. GitHub のリポジトリ `HandDraw` を開き、「Add file」→「Create new file」
-   2. ファイル名の欄に `.github/workflows/build.yml` と入力
-   3. この ZIP の `docs/github-actions-build.yml` の中身を全部貼り付けて「Commit changes」
-3. **署名キーを Secrets に登録**：「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、次の4つを登録します（値は署名キーの控えにあります）。
+2. **署名キーを Secrets に登録**（先にやる）：「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、次の4つを登録します（値は手元の署名キーの控えにあります）。
    - `HANDDRAW_KEYSTORE_BASE64`
    - `HANDDRAW_KEYSTORE_PASSWORD`
    - `HANDDRAW_KEY_ALIAS`
    - `HANDDRAW_KEY_PASSWORD`
-4. 「Actions」タブ →「Build APK」→「Run workflow」で動かします（2. のコミットでも自動で動きます）。数分で緑のチェックになり、「Releases」に `v1.0` と `HandDraw-v1.0.apk` ができます。
+3. **ビルド設定を入れる**：git up は `.github/workflows/` を扱えないので、ここだけ GitHub の画面で作ります。
+   1. GitHub のリポジトリ `HandDraw` を開き、「Add file」→「Create new file」
+   2. ファイル名の欄に `.github/workflows/build.yml` と入力
+   3. ビルド定義の中身（Claude から受け取った `build.yml`）を全部貼り付けて「Commit changes」
+   - 正本は `.github/workflows/build.yml` です。変える時はこのファイルを直接直します。
+4. 3. のコミットで自動ビルドが走ります（「Actions」タブで見られます）。数分で緑のチェックになり、「Releases」に `v1.0`（Latest）と署名済みの `HandDraw-v1.0.apk` ができます。
    - 赤い × になった時は、その実行を開いて赤い所のログを全部コピーし、Muse に渡してください。
 
 ## 新しい版の出し方
