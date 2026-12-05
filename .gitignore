@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+# 署名キーは絶対にコミットしない
+*.jks
+*.keystore
+keystore.properties

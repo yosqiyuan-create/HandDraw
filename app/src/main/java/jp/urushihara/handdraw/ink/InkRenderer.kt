@@ -1,0 +1,152 @@
+package jp.urushihara.handdraw.ink
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import jp.urushihara.handdraw.model.PAGE_H
+import jp.urushihara.handdraw.model.PAGE_W
+import jp.urushihara.handdraw.model.Page
+import jp.urushihara.handdraw.model.PaperType
+import jp.urushihara.handdraw.model.PenType
+import jp.urushihara.handdraw.model.Stroke
+import java.util.WeakHashMap
+import kotlin.math.hypot
+import kotlin.math.max
+
+/** 紙とストロークの描画。画面・サムネイル・PNG・PDF で共通に使う（座標はすべてページ座標）。 */
+object InkRenderer {
+    const val RULE_GAP = 50f
+    const val RULE_TOP = 110f
+    const val GRID_GAP = 40f
+
+    private val pathCache = WeakHashMap<Stroke, Path>()
+    private val widthCache = WeakHashMap<Stroke, FloatArray>()
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    fun isDark(color: Int): Boolean =
+        (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000 < 110
+
+    fun drawPaper(c: Canvas, paper: PaperType, bg: Int) {
+        dotPaint.color = bg
+        c.drawRect(0f, 0f, PAGE_W, PAGE_H, dotPaint)
+        linePaint.color = if (isDark(bg)) 0x40FFFFFF else 0x33000000
+        linePaint.strokeWidth = 1.2f
+        when (paper) {
+            PaperType.RULED -> {
+                var y = RULE_TOP
+                while (y < PAGE_H - 30f) { c.drawLine(40f, y, PAGE_W - 40f, y, linePaint); y += RULE_GAP }
+            }
+            PaperType.GRID -> {
+                var x = GRID_GAP
+                while (x < PAGE_W) { c.drawLine(x, 0f, x, PAGE_H, linePaint); x += GRID_GAP }
+                var y = GRID_GAP
+                while (y < PAGE_H) { c.drawLine(0f, y, PAGE_W, y, linePaint); y += GRID_GAP }
+            }
+            PaperType.PLAIN -> Unit
+        }
+    }
+
+    /** 蛍光ペンを先に（文字の下に）描き、その上に他のペンを書いた順に描く */
+    fun drawStrokes(c: Canvas, strokes: List<Stroke>) {
+        for (s in strokes) if (s.pen == PenType.HIGHLIGHTER) drawStroke(c, s)
+        for (s in strokes) if (s.pen != PenType.HIGHLIGHTER) drawStroke(c, s)
+    }
+
+    fun drawPage(c: Canvas, page: Page) {
+        drawPaper(c, page.paper, page.bgColor)
+        drawStrokes(c, page.strokes)
+    }
+
+    fun drawStroke(c: Canvas, s: Stroke, alphaOverride: Int = -1) {
+        if (s.size == 0) return
+        val color = when {
+            s.pen == PenType.HIGHLIGHTER -> (s.color and 0x00FFFFFF) or (0x66 shl 24)
+            else -> s.color
+        }
+        if (s.size == 1) {
+            dotPaint.color = color
+            if (alphaOverride >= 0) dotPaint.alpha = alphaOverride
+            c.drawCircle(s.xs[0], s.ys[0], s.width / 2f, dotPaint)
+            return
+        }
+        strokePaint.color = color
+        if (alphaOverride >= 0) strokePaint.alpha = alphaOverride
+        when (s.pen) {
+            PenType.BRUSH -> {
+                val w = brushWidths(s)
+                for (i in 1 until s.size) {
+                    strokePaint.strokeWidth = (w[i - 1] + w[i]) / 2f
+                    c.drawLine(s.xs[i - 1], s.ys[i - 1], s.xs[i], s.ys[i], strokePaint)
+                }
+            }
+            PenType.HIGHLIGHTER -> {
+                strokePaint.strokeCap = Paint.Cap.SQUARE
+                strokePaint.strokeWidth = s.width
+                c.drawPath(pathOf(s), strokePaint)
+                strokePaint.strokeCap = Paint.Cap.ROUND
+            }
+            else -> {
+                strokePaint.strokeWidth = s.width
+                c.drawPath(pathOf(s), strokePaint)
+            }
+        }
+    }
+
+    /** 点の中点を結ぶ二次ベジェで、なめらかな線にする */
+    fun pathOf(s: Stroke): Path = pathCache.getOrPut(s) { buildPath(s.xs, s.ys, s.size) }
+
+    fun buildPath(xs: FloatArray, ys: FloatArray, n: Int): Path {
+        val p = Path()
+        if (n == 0) return p
+        p.moveTo(xs[0], ys[0])
+        if (n == 2) { p.lineTo(xs[1], ys[1]); return p }
+        for (i in 1 until n - 1) {
+            val mx = (xs[i] + xs[i + 1]) / 2f
+            val my = (ys[i] + ys[i + 1]) / 2f
+            p.quadTo(xs[i], ys[i], mx, my)
+        }
+        p.lineTo(xs[n - 1], ys[n - 1])
+        return p
+    }
+
+    /** 筆ペン：速く引くと細く、ゆっくり引くと太く */
+    fun brushWidths(s: Stroke): FloatArray = widthCache.getOrPut(s) {
+        brushWidths(s.xs, s.ys, s.dt, s.size, s.width)
+    }
+
+    fun brushWidths(xs: FloatArray, ys: FloatArray, dt: IntArray, n: Int, base: Float): FloatArray {
+        val out = FloatArray(n)
+        var f = 1.0f
+        for (i in 0 until n) {
+            if (i > 0) {
+                val d = hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+                val t = max(1, dt[i] - dt[i - 1])
+                val v = d / t // ページ単位 / ms
+                val target = (1.55f / (1f + v * 1.1f)).coerceIn(0.28f, 1.55f)
+                f += (target - f) * 0.35f
+            }
+            out[i] = base * f
+        }
+        // 書き始めと書き終わりを少し細くして筆らしくする
+        if (n > 3) { out[0] *= 0.6f; out[n - 1] *= 0.5f }
+        return out
+    }
+
+    fun renderBitmap(page: Page, widthPx: Int): Bitmap {
+        val scale = widthPx / PAGE_W
+        val bmp = Bitmap.createBitmap(widthPx, (PAGE_H * scale).toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.scale(scale, scale)
+        drawPage(c, page)
+        return bmp
+    }
+}

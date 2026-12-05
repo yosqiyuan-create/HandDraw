@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- ノートの紙 -->
+    <path android:fillColor="#F4F4F0" android:strokeColor="#222222" android:strokeWidth="2"
+        android:pathData="M32,26 L72,26 L76,30 L76,82 L32,82 Z" />
+    <path android:strokeColor="#BBBBBB" android:strokeWidth="1.5" android:pathData="M38,42 L70,42 M38,52 L70,52 M38,62 L70,62 M38,72 L70,72" />
+    <!-- 手書きの線 -->
+    <path android:strokeColor="#1A4FD6" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M39,49 C43,44 46,52 50,47 C53,43 56,50 60,46" />
+    <!-- ペン -->
+    <path android:fillColor="#222222" android:pathData="M58,70 L80,40 L86,45 L64,75 Z" />
+    <path android:fillColor="#E0B040" android:pathData="M58,70 L64,75 L56,78 Z" />
+</vector>
