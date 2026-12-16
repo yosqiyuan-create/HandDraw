@@ -6,8 +6,8 @@ plugins {
 }
 
 // バージョンはここだけで管理する（versionCode は毎回 1 ずつ増やす）
-val appVersionName = "1.0"
-val appVersionCode = 1
+val appVersionName = "1.0.2"
+val appVersionCode = 3
 
 // 署名キーは環境変数から読む。キー本体はリポジトリに入れない（README 参照）
 val ksPath: String? = System.getenv("HANDDRAW_KEYSTORE")
@@ -26,6 +26,11 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // 使うタブレット（FPD CP11-J1、ALLDOCUBE iPlay 80 mini Pro）はどちらも ARM。
+        // x86 / x86_64 用の部品（手書き認識の libdigitalink.so など）は入れず、APK を軽くする。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -58,6 +63,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -78,4 +86,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // 端末内で動く無料の手書き認識（ストロークから認識）
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

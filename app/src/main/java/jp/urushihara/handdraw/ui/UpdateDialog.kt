@@ -38,6 +38,7 @@ private sealed interface UpState {
     data object Checking : UpState
     data object UpToDate : UpState
     class Available(val r: Updater.Release) : UpState
+    data object NoRelease : UpState
     data object Downloading : UpState
     class Ready(val file: File) : UpState
 }
@@ -63,6 +64,8 @@ fun UpdateDialog(onDismiss: () -> Unit) {
         try {
             val r = Updater.fetchLatest()
             state = if (Updater.isNewer(r.version)) UpState.Available(r) else UpState.UpToDate
+        } catch (_: Updater.NoReleaseException) {
+            state = UpState.NoRelease
         } catch (t: Throwable) {
             onDismiss()
             ErrorReporter.report(t, "更新の確認に失敗しました（ネットにつながっているか確認してください）")
@@ -93,6 +96,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                 when (s) {
                     UpState.Checking -> { Text("GitHub で最新版を確認しています…"); CircularProgressIndicator(Modifier.padding(top = 12.dp)) }
                     UpState.UpToDate -> Text("最新版です（v${BuildConfig.VERSION_NAME}）。")
+                    UpState.NoRelease -> Text("GitHub には新しい版がまだ置かれていません（今は v${BuildConfig.VERSION_NAME}）。\n新しい版は ZIP に入っている HandDraw-v….apk をタブレットに送ってインストールしてください。上書きインストールなので、ノートはそのまま残ります。")
                     is UpState.Available -> {
                         Text("新しい版 v${s.r.version} があります（今は v${BuildConfig.VERSION_NAME}）。")
                         Text("上書きインストールしても、ノートはそのまま残ります。", Modifier.padding(top = 6.dp))
@@ -121,7 +125,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                     if (canInstall) TextButton(onClick = { Updater.install(ctx, s.file) }) { Text("インストール") }
                     else TextButton(onClick = { Updater.openInstallPermissionSettings(ctx) }) { Text("許可の設定を開く") }
                 }
-                UpState.UpToDate -> TextButton(onClick = onDismiss) { Text("OK") }
+                UpState.UpToDate, UpState.NoRelease -> TextButton(onClick = onDismiss) { Text("OK") }
                 else -> {}
             }
         },
@@ -132,7 +136,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                     TextButton(onClick = onDismiss) { Text("閉じる") }
                 }
                 is UpState.Available -> TextButton(onClick = onDismiss) { Text("あとで") }
-                UpState.Downloading, UpState.UpToDate -> {}
+                UpState.Downloading, UpState.UpToDate, UpState.NoRelease -> {}
                 else -> TextButton(onClick = onDismiss) { Text("閉じる") }
             }
         },

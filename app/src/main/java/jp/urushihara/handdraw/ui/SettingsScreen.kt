@@ -17,7 +17,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.viewinterop.AndroidView
+import jp.urushihara.handdraw.ink.TouchMeterView
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,11 +84,12 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("指で書く")
-                    Text("オフにすると、指はページの移動だけになり、ペン（スタイラス）だけで書けます。2本指での拡大・移動はいつでも使えます。",
+                    Text("オフにすると、指はページの移動だけになり、端末がペンと認識するペン（アクティブペン）だけで書けます。静電式のペン（端末からは指と同じに見えるペン）を使う時はオンのままにしてください。",
                         fontSize = 12.sp, color = Color(0xFF777777))
                 }
                 Switch(checked = fingerDraws, onCheckedChange = { fingerDraws = it; prefs.fingerDraws = it })
             }
+            PalmSettings(prefs)
             Text("新しいノートの用紙", modifier = Modifier.padding(top = 12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PaperType.entries.forEach { t ->
@@ -145,4 +151,71 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
         }
     }
     if (showUpdate) UpdateDialog { showUpdate = false }
+}
+
+
+/** 手のひら対策の設定（静電式ペンは指と区別できないので、大きさと場所で見分ける） */
+@Composable
+private fun PalmSettings(prefs: Prefs) {
+    var sizeCheck by remember { mutableStateOf(prefs.palmSizeCheck) }
+    var maxMm by remember { mutableFloatStateOf(prefs.palmMaxMm) }
+    var measured by remember { mutableFloatStateOf(-1f) }
+    var guardOn by remember { mutableStateOf(prefs.guardOn) }
+    var right by remember { mutableStateOf(prefs.rightHanded) }
+    var gw by remember { mutableIntStateOf(prefs.guardWidthPct) }
+    var gh by remember { mutableIntStateOf(prefs.guardHeightPct) }
+
+    SectionTitle("手のひら対策")
+    Text("書いている途中に増えた2つ目以降のタッチ（手のひら・指）は、いつも無視します。" +
+        "書き始めとほぼ同時に2本指を置いた時だけ、2本指の拡大・移動になります。",
+        fontSize = 12.sp, color = Color(0xFF777777))
+
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("大きいタッチは描かない")
+            Text("触れた所が下の大きさより大きい時は、手のひらとみなして線を引きません。書いている途中で大きくなった時も、その線を取り消します。",
+                fontSize = 12.sp, color = Color(0xFF777777))
+        }
+        Switch(checked = sizeCheck, onCheckedChange = { sizeCheck = it; prefs.palmSizeCheck = it })
+    }
+    Text("しきい値：${"%.0f".format(maxMm)} mm より大きいタッチは描かない", modifier = Modifier.padding(top = 6.dp))
+    Slider(
+        value = maxMm, onValueChange = { maxMm = Math.round(it).toFloat(); prefs.palmMaxMm = maxMm },
+        valueRange = 4f..40f, steps = 35, enabled = sizeCheck,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (measured < 0f) "試し書き欄で測った大きさ：まだ測っていません"
+            else if (measured == 0f) "試し書き欄で測った大きさ：この端末は大きさを報告しません（大きさでの判定は効きません）"
+            else "試し書き欄で測った大きさ：${"%.1f".format(measured)} mm",
+            fontSize = 13.sp, modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { maxMm = Prefs.DEFAULT_PALM_MM; prefs.palmMaxMm = maxMm }) { Text("初期値（${Prefs.DEFAULT_PALM_MM.toInt()} mm）") }
+    }
+    Text("合わせ方：下の欄にペンを置いた時の大きさと、手のひらを置いた時の大きさを見て、その間にしきい値を合わせてください。ペンが赤くなる時はしきい値を上げます。",
+        fontSize = 12.sp, color = Color(0xFF777777))
+    AndroidView(
+        factory = { c -> TouchMeterView(c).apply { onMeasured = { measured = it } } },
+        update = { v -> v.maxMm = maxMm; v.sizeCheck = sizeCheck; v.invalidate() },
+        modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 6.dp),
+    )
+
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("手を置く範囲を使う")
+            Text("書く手の側の下の隅を「描かない範囲」にします。ここで始まったタッチは線になりません（ノートの画面に点線で表示されます）。",
+                fontSize = 12.sp, color = Color(0xFF777777))
+        }
+        Switch(checked = guardOn, onCheckedChange = { guardOn = it; prefs.guardOn = it })
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = { right = true; prefs.rightHanded = true }) { Text((if (right) "● " else "○ ") + "右手で書く（右下に手を置く）") }
+        TextButton(onClick = { right = false; prefs.rightHanded = false }) { Text((if (!right) "● " else "○ ") + "左手で書く（左下に手を置く）") }
+    }
+    Text("範囲の幅：画面の $gw %")
+    Slider(value = gw.toFloat(), onValueChange = { gw = Math.round(it); prefs.guardWidthPct = gw },
+        valueRange = 10f..70f, steps = 11, enabled = guardOn)
+    Text("範囲の高さ：画面の $gh %")
+    Slider(value = gh.toFloat(), onValueChange = { gh = Math.round(it); prefs.guardHeightPct = gh },
+        valueRange = 10f..70f, steps = 11, enabled = guardOn)
 }

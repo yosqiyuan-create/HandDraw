@@ -24,6 +24,9 @@ object Updater {
     const val REPO = "yosqiyuan-create/HandDraw"
     const val RELEASES_PAGE = "https://github.com/$REPO/releases/latest"
 
+    /** GitHub にまだリリース（APK）が置かれていない */
+    class NoReleaseException : Exception("GitHub にリリースがありません")
+
     class Release(val tag: String, val version: String, val apkUrl: String?, val notes: String, val pageUrl: String)
 
     suspend fun fetchLatest(): Release = withContext(Dispatchers.IO) {
@@ -33,6 +36,7 @@ object Updater {
         conn.connectTimeout = 15000; conn.readTimeout = 20000
         try {
             val code = conn.responseCode
+            if (code == 404) throw NoReleaseException()
             if (code != 200) {
                 val err = conn.errorStream?.bufferedReader()?.readText().orEmpty()
                 throw IllegalStateException("GitHub から最新版の情報を取れませんでした（HTTP $code）\n$err")

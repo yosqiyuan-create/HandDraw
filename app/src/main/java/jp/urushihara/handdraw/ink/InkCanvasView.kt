@@ -103,6 +103,15 @@ class InkCanvasView(context: Context) : View(context) {
         style = Paint.Style.STROKE; color = 0xFF555555.toInt(); strokeWidth = 1.5f
     }
 
+    private val guardFill = Paint().apply { color = 0x14000000 }
+    private val guardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0x55000000; strokeWidth = 2f
+        pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
+    }
+    private val guardText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x99000000.toInt(); textSize = 13f * context.resources.displayMetrics.scaledDensity
+    }
+
     init {
         isFocusable = true
     }
@@ -240,53 +249,150 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(it[0], it[1], it[2], cursorPaint)
         }
         canvas.restore()
+        // 手を置く範囲（ここで始まったタッチは描かない）を薄く表示
+        palm.guardRect(width.toFloat(), height.toFloat())?.let { g ->
+            canvas.drawRect(g[0], g[1], g[2], g[3], guardFill)
+            canvas.drawRect(g[0], g[1], g[2], g[3], guardEdge)
+            canvas.drawText("手を置く範囲", g[0] + 12f * resources.displayMetrics.density, g[3] - 12f * resources.displayMetrics.density, guardText)
+        }
     }
 
     // ================= タッチ =================
+
+    /** 手のひら対策の設定 */
+    val palm = PalmFilter()
+    /** 最後に触れたタッチの大きさ（mm）。設定画面の目安表示用 */
+    var lastTouchMm: Float = 0f
+        private set
+
+    // 無視すると決めたタッチ（手のひらなど）
+    private val ignored = HashSet<Int>()
+    private var drawStartTime = 0L
+    private var drawStartX = 0f
+    private var drawStartY = 0f
+
+    private fun isRealStylus(tt: Int) = tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+
+    /** タッチの大きさ（mm）。端末が報告しない時は 0 */
+    private fun touchMm(e: MotionEvent, idx: Int): Float {
+        val px = e.getTouchMajor(idx)
+        if (px <= 0f) return 0f
+        val dpi = resources.displayMetrics.let { (it.xdpi + it.ydpi) / 2f }.takeIf { it > 0f } ?: return 0f
+        return px / dpi * 25.4f
+    }
+
+    private fun mmToPx(mm: Float): Float = mm / 25.4f * resources.displayMetrics.xdpi
+
+    private val drawingModes get() = mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO
+
+    /**
+     * 新しく置かれたタッチを受け付けるか決め、受け付けるなら書き始める。
+     * すでに書いている時は呼ばない（2つ目以降は無視するため）。
+     */
+    private fun tryStart(e: MotionEvent, idx: Int) {
+        val id = e.getPointerId(idx)
+        val tt = e.getToolType(idx)
+        val mm = touchMm(e, idx)
+        lastTouchMm = mm
+        val verdict = palm.judgeDown(isRealStylus(tt), mm, e.getX(idx), e.getY(idx), width.toFloat(), height.toFloat())
+        if (verdict != PalmFilter.Verdict.OK) { ignored.add(id); return }
+        activeId = id
+        val m = when {
+            tt == MotionEvent.TOOL_TYPE_ERASER -> Mode.ERASE
+            tt == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws -> Mode.PAN
+            tool == Tool.ERASER -> Mode.ERASE
+            tool == Tool.LASSO -> Mode.LASSO
+            else -> Mode.DRAW
+        }
+        drawStartTime = e.eventTime
+        drawStartX = e.getX(idx); drawStartY = e.getY(idx)
+        begin(m, e, idx)
+    }
+
+    /** 書き始めとほぼ同時に置かれた2本目の指か（2本指の拡大・移動のため） */
+    private fun isQuickSecondFinger(e: MotionEvent, idx: Int): Boolean {
+        val a = e.findPointerIndex(activeId)
+        if (a < 0 || e.pointerCount != 2) return false
+        if (isRealStylus(e.getToolType(a)) || isRealStylus(e.getToolType(idx))) return false
+        if (palm.tooBig(touchMm(e, idx))) return false
+        if (e.eventTime - drawStartTime > 150) return false
+        return hypot(e.getX(a) - drawStartX, e.getY(a) - drawStartY) < mmToPx(2f)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                activeId = e.getPointerId(0)
-                val tt = e.getToolType(0)
-                val m = when {
-                    tt == MotionEvent.TOOL_TYPE_ERASER -> Mode.ERASE
-                    tt == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws -> Mode.PAN
-                    tool == Tool.ERASER -> Mode.ERASE
-                    tool == Tool.LASSO -> Mode.LASSO
-                    else -> Mode.DRAW
-                }
-                begin(m, e, 0)
+                ignored.clear()
+                mode = Mode.NONE
+                activeId = -1
+                tryStart(e, 0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = e.actionIndex
+                val id = e.getPointerId(idx)
                 val tt = e.getToolType(idx)
-                if (mode == Mode.PAN && tt == MotionEvent.TOOL_TYPE_STYLUS) {
-                    // 手のひらを置いたままペンで書き始めた
-                    activeId = e.getPointerId(idx)
-                    begin(if (tool == Tool.ERASER) Mode.ERASE else if (tool == Tool.LASSO) Mode.LASSO else Mode.DRAW, e, idx)
-                } else if (mode != Mode.ZOOM && e.pointerCount >= 2 &&
-                    (mode == Mode.PAN || e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER)) {
-                    cancelCurrent()
-                    startZoom(e)
+                when {
+                    // まだ誰も書いていない（先に置いた手のひらは無視済み）→ このタッチで書き始められる
+                    mode == Mode.NONE -> tryStart(e, idx)
+                    // 指はページ移動だけの設定：手のひらを置いたままペンで書き始めた
+                    mode == Mode.PAN && isRealStylus(tt) -> {
+                        activeId = id
+                        begin(if (tool == Tool.ERASER) Mode.ERASE else if (tool == Tool.LASSO) Mode.LASSO else Mode.DRAW, e, idx)
+                    }
+                    // 指はページ移動だけの設定：2本指で拡大・移動
+                    mode == Mode.PAN && !palm.tooBig(touchMm(e, idx)) -> startZoom(e, idx)
+                    // 書き始めとほぼ同時（0.15秒以内、ほとんど動いていない）に2本目の指が来た時だけ、
+                    // 2本指の拡大・移動とみなす。それ以外の、書いている途中の2つ目以降のタッチは無視する。
+                    drawingModes && isQuickSecondFinger(e, idx) -> {
+                        cancelCurrent()
+                        startZoom(e, idx)
+                    }
+                    else -> ignored.add(id)
                 }
             }
-            MotionEvent.ACTION_MOVE -> move(e)
+            MotionEvent.ACTION_MOVE -> {
+                // 書いているタッチが途中から大きくなった（手のひらが乗ってきた）→ その線は取り消して無視
+                if (drawingModes) {
+                    val idx = e.findPointerIndex(activeId)
+                    if (idx >= 0 && !isRealStylus(e.getToolType(idx))) {
+                        val mm = touchMm(e, idx)
+                        if (palm.tooBig(mm)) {
+                            lastTouchMm = mm
+                            cancelCurrent()
+                            ignored.add(activeId)
+                            activeId = -1
+                            invalidateCache()
+                            return true
+                        }
+                    }
+                }
+                move(e)
+            }
             MotionEvent.ACTION_POINTER_UP -> {
+                val id = e.getPointerId(e.actionIndex)
                 if (mode == Mode.ZOOM) {
                     mode = Mode.NONE
+                    activeId = -1
                     invalidateCache()
-                } else if (e.getPointerId(e.actionIndex) == activeId && mode != Mode.PAN) {
+                } else if (id == activeId && mode == Mode.PAN) {
+                    mode = Mode.NONE; activeId = -1; invalidateCache()
+                } else if (id == activeId) {
                     finish()
+                    activeId = -1
                 }
+                ignored.remove(id)
             }
             MotionEvent.ACTION_UP -> {
+                val id = e.getPointerId(e.actionIndex)
                 if (mode == Mode.ZOOM || mode == Mode.PAN) { mode = Mode.NONE; invalidateCache() }
-                else finish()
+                else if (id == activeId) finish()
+                mode = Mode.NONE
+                activeId = -1
+                ignored.clear()
             }
-            MotionEvent.ACTION_CANCEL -> { cancelCurrent(); mode = Mode.NONE; invalidateCache() }
+            MotionEvent.ACTION_CANCEL -> { cancelCurrent(); mode = Mode.NONE; activeId = -1; ignored.clear(); invalidateCache() }
         }
         return true
     }
@@ -318,7 +424,9 @@ class InkCanvasView(context: Context) : View(context) {
         when (mode) {
             Mode.ZOOM -> { zoomMove(e); return }
             Mode.PAN -> {
-                val x = e.getX(0); val y = e.getY(0)
+                val a = e.findPointerIndex(activeId)
+                if (a < 0) return
+                val x = e.getX(a); val y = e.getY(a)
                 viewMatrix.postTranslate(x - panLastX, y - panLastY)
                 clampMatrix()
                 panLastX = x; panLastY = y
@@ -422,20 +530,27 @@ class InkCanvasView(context: Context) : View(context) {
 
     // ---------- 2本指で拡大・移動 ----------
 
-    private fun startZoom(e: MotionEvent) {
+    private var zoomA = -1
+    private var zoomB = -1
+
+    /** 書いている（動かしている）指と、今置いた指の2本で拡大・移動を始める */
+    private fun startZoom(e: MotionEvent, newIdx: Int) {
+        val a = e.findPointerIndex(activeId).takeIf { it >= 0 } ?: return
+        zoomA = activeId; zoomB = e.getPointerId(newIdx)
         mode = Mode.ZOOM
         startMatrix.set(viewMatrix)
-        startDist = max(1f, hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)))
-        startFx = (e.getX(0) + e.getX(1)) / 2f
-        startFy = (e.getY(0) + e.getY(1)) / 2f
+        startDist = max(1f, hypot(e.getX(a) - e.getX(newIdx), e.getY(a) - e.getY(newIdx)))
+        startFx = (e.getX(a) + e.getX(newIdx)) / 2f
+        startFy = (e.getY(a) + e.getY(newIdx)) / 2f
         invalidate()
     }
 
     private fun zoomMove(e: MotionEvent) {
-        if (e.pointerCount < 2) return
-        val d = max(1f, hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)))
-        val fx = (e.getX(0) + e.getX(1)) / 2f
-        val fy = (e.getY(0) + e.getY(1)) / 2f
+        val a = e.findPointerIndex(zoomA); val b = e.findPointerIndex(zoomB)
+        if (a < 0 || b < 0) return
+        val d = max(1f, hypot(e.getX(a) - e.getX(b), e.getY(a) - e.getY(b)))
+        val fx = (e.getX(a) + e.getX(b)) / 2f
+        val fy = (e.getY(a) + e.getY(b)) / 2f
         val v = FloatArray(9); startMatrix.getValues(v)
         val startScale = v[Matrix.MSCALE_X]
         val target = (startScale * d / startDist).coerceIn(baseScale, baseScale * 5f)

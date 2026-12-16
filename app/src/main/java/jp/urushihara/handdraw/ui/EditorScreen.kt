@@ -172,6 +172,8 @@ fun EditorScreen(
     view.color = color
     view.strokeWidth = pen.widths[level]
     view.fingerDraws = prefs.fingerDraws
+    prefs.applyTo(view.palm)
+    view.invalidate()
 
     LaunchedEffect(page.id) {
         view.setPage(page)

@@ -48,7 +48,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 「HandDraw by Urushihara v1.0」 */
+/** 「HandDraw by Urushihara v1.0.1」など */
 val APP_TITLE: String get() = "HandDraw by Urushihara v${BuildConfig.VERSION_NAME}"
 
 val Ink = Color(0xFF1C1C1C)

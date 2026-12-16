@@ -1,6 +1,7 @@
 {
  "id": "HandDraw",
  "name": "HandDraw",
- "version": "1.0",
- "date": "2026-12-05"
+ "version": "1.0.2",
+ "versionCode": 3,
+ "date": "2026-12-16"
 }
