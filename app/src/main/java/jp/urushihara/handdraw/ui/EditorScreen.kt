@@ -1,5 +1,13 @@
 package jp.urushihara.handdraw.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+
+import androidx.compose.material3.OutlinedButton
+
+import androidx.compose.material3.ButtonDefaults
+
+import androidx.compose.material3.Button
+
 import android.content.ActivityNotFoundException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,7 +102,7 @@ fun EditorScreen(
     var paper by remember(page.id) { mutableStateOf(page.paper) }
     var bg by remember(page.id) { mutableIntStateOf(page.bgColor) }
     var pageText by remember(page.id) { mutableStateOf(page.text) }
-    var showText by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf(note.pages[startPage.coerceIn(0, note.pages.size - 1)].text.isNotBlank()) }
 
     var eraser by remember { mutableStateOf(false) }
     var pen by remember { mutableStateOf(runCatching { PenType.valueOf(prefs.lastPen) }.getOrDefault(PenType.FINE)) }
@@ -217,11 +225,24 @@ fun EditorScreen(
 
     Column(Modifier.fillMaxSize()) {
         // ---------- 上の帯：戻る・ページ・変換・AI ----------
+        // 「文章にする」は画面が狭くても隠れないよう、横スクロールの外（左端）に固定で置く
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "ノート一覧へ") }
+            Button(
+                onClick = { runConvert(view.strokes, "ページ全体") },
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) { Text("文章にする", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(
+                onClick = { showText = !showText },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            ) { Text(if (showText) "文章を隠す" else "文章を見る", fontSize = 15.sp) }
+            Spacer(Modifier.width(4.dp))
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "ノート一覧へ") }
             Text(
                 note.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(170.dp).clickable { renaming = true },
@@ -235,20 +256,7 @@ fun EditorScreen(
             BarButton("↶ 戻す", enabled = canUndo) { view.undo() }
             BarButton("↷ 進む", enabled = canRedo) { view.redo() }
             Spacer(Modifier.width(8.dp))
-            Box {
-                BarButton("文章にする", strong = true) { convertMenu = true }
-                DropdownMenu(expanded = convertMenu, onDismissRequest = { convertMenu = false }) {
-                    DropdownMenuItem(text = { Text("ページ全体を変換") }, onClick = {
-                        convertMenu = false
-                        runConvert(view.strokes, "ページ全体")
-                    })
-                    DropdownMenuItem(text = { Text("範囲を選んで変換（絵を外す時）") }, onClick = {
-                        convertMenu = false
-                        lassoMode = true
-                    })
-                }
-            }
-            BarButton(if (showText) "文章を隠す" else "文章を見る", selected = showText) { showText = !showText }
+            BarButton("範囲を選んで変換") { lassoMode = true }
             Box {
                 BarButton("AI") { if (pageText.isBlank()) aiNoText = true else aiMenu = true }
                 DropdownMenu(expanded = aiMenu, onDismissRequest = { aiMenu = false }) {
@@ -290,6 +298,7 @@ fun EditorScreen(
                     DropdownMenuItem(text = { Text("このページを削除", color = Color(0xFFC62828)) }, onClick = { moreMenu = false; confirmDelete = true })
                 }
             }
+        }
         }
         HorizontalDivider(color = Line)
 

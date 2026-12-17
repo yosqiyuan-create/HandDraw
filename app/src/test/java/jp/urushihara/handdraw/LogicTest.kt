@@ -20,9 +20,9 @@ class LogicTest {
     private fun stroke(x0: Float, y0: Float, x1: Float, y1: Float) =
         Stroke(PenType.FINE, 0, 2f, 0L, floatArrayOf(x0, x1), floatArrayOf(y0, y1), intArrayOf(0, 10))
 
-    @Test fun versionIs103() {
-        assertEquals("1.0.3", BuildConfig.VERSION_NAME)
-        assertEquals(4, BuildConfig.VERSION_CODE)
+    @Test fun versionIs104() {
+        assertEquals("1.0.4", BuildConfig.VERSION_NAME)
+        assertEquals(5, BuildConfig.VERSION_CODE)
     }
 
     @Test fun palmSize() {
@@ -71,6 +71,18 @@ class LogicTest {
         assertEquals(2, lines.size)
         assertEquals(listOf(a1, a2), lines[0])
         assertEquals(listOf(b1), lines[1])
+    }
+
+    @Test fun splitLinesKeepsHorizontalStrokeInLine() {
+        // 「大」：横棒（高さ 0）→ 縦の払い → 右払い。下にもう1行。
+        val h = stroke(10f, 110f, 190f, 110f)
+        val v = stroke(100f, 60f, 20f, 200f)
+        val r = stroke(105f, 120f, 195f, 195f)
+        val below = stroke(10f, 300f, 60f, 340f)
+        val lines = HandwritingRecognizer.splitLines(listOf(h, v, r, below))
+        assertEquals(2, lines.size)
+        assertEquals(listOf(h, v, r), lines[0])
+        assertEquals(listOf(below), lines[1])
     }
 
     @Test fun versionCompare() {

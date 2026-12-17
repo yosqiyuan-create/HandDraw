@@ -6,8 +6,8 @@ plugins {
 }
 
 // バージョンはここだけで管理する（versionCode は毎回 1 ずつ増やす）
-val appVersionName = "1.0.3"
-val appVersionCode = 4
+val appVersionName = "1.0.4"
+val appVersionCode = 5
 
 // 署名キーは環境変数から読む。キー本体はリポジトリに入れない（README 参照）
 val ksPath: String? = System.getenv("HANDDRAW_KEYSTORE")

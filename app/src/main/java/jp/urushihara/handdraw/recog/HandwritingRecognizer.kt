@@ -128,6 +128,29 @@ object HandwritingRecognizer {
                 best.bottom = min(max(best.bottom, item.bottom), center + typical * 1.6f)
             }
         }
-        return lines.sortedBy { it.top }.map { l -> l.items.sortedBy { it.idx }.map { it.s } }
+        // 書く順によっては、横棒（高さがほぼ 0）などが別の行に分かれてしまう（例：「大」の一画目）。
+        // 縦の範囲が重なる行、または片方の中心がもう片方の範囲に入る行は、1つの行にまとめ直す。
+        fun span(l: Line): FloatArray = floatArrayOf(l.items.minOf { it.top }, l.items.maxOf { it.bottom })
+        var merged = true
+        while (merged) {
+            merged = false
+            loop@ for (i in lines.indices) for (j in lines.indices) {
+                if (i == j) continue
+                val a = span(lines[i]); val b = span(lines[j])
+                val ha = a[1] - a[0]; val hb = b[1] - b[0]
+                val overlap = min(a[1], b[1]) - max(a[0], b[0])
+                val cb = (b[0] + b[1]) / 2f
+                val centerIn = cb >= a[0] && cb <= a[1] && ha >= hb
+                val bigOverlap = overlap > 0 && overlap / max(4f, min(ha, hb)) > 0.5f
+                if (centerIn || bigOverlap) {
+                    lines[i].items.addAll(lines[j].items)
+                    lines[i].top = min(a[0], b[0]); lines[i].bottom = max(a[1], b[1])
+                    lines.removeAt(j)
+                    merged = true
+                    break@loop
+                }
+            }
+        }
+        return lines.sortedBy { span(it)[0] }.map { l -> l.items.sortedBy { it.idx }.map { it.s } }
     }
 }
