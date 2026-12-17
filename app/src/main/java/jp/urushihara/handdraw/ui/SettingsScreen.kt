@@ -195,7 +195,7 @@ private fun PalmSettings(prefs: Prefs) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
         Column(Modifier.weight(1f)) {
             Text("手を置く範囲を使う")
-            Text("書く手の側の下の隅を「描かない範囲」にします。ここで始まったタッチは線になりません（ノートの画面に点線で表示されます）。",
+            Text("書く手の側の下の隅を「描かない範囲」にします。ここで始まったタッチは線になりません（ノートの画面に点線で表示されます）。ノートの上の欄の「手を置く範囲」ボタンでも入り切りできます。アプリを開く度に「入」から始まります。",
                 fontSize = 12.sp, color = Color(0xFF777777))
         }
         Switch(checked = guardOn, onCheckedChange = { guardOn = it; prefs.guardOn = it })

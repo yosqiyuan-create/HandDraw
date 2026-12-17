@@ -136,7 +136,6 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val guardFill = Paint().apply { color = 0x14000000 }
     private val guardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0x55000000; strokeWidth = 2f
         pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
@@ -319,7 +318,7 @@ class InkCanvasView(context: Context) : View(context) {
         }
         // 手を置く範囲（ここで始まったタッチは描かない）を薄く表示
         palm.guardRect(width.toFloat(), height.toFloat())?.let { g ->
-            canvas.drawRect(g[0], g[1], g[2], g[3], guardFill)
+            // 中を塗らない：範囲の中に書いてある線や曲線を隠さない（点線と文字だけ）
             canvas.drawRect(g[0], g[1], g[2], g[3], guardEdge)
             canvas.drawText("手を置く範囲", g[0] + 12f * resources.displayMetrics.density, g[3] - 12f * resources.displayMetrics.density, guardText)
         }

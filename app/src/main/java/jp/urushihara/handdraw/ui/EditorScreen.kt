@@ -471,7 +471,7 @@ fun EditorScreen(
 
         // ---------- 右上の隅：ボタン6つ ----------
         Column(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp), horizontalAlignment = Alignment.End) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val w = { view.isWriting }
                 CornerButton("設定", selected = panel, blocked = w) { panel = !panel }
                 CornerButton("消しゴム", selected = eraser, blocked = w) {
@@ -480,7 +480,7 @@ fun EditorScreen(
                 CornerButton("色", selected = false, dot = color, blocked = w) { colorPicker = true }
                 CornerButton("↶ 戻す", enabled = canUndo, blocked = w) { view.undo() }
                 // 手を置く範囲の入り切り（入＝青・その範囲は書けない／切＝白・点線と文字を消して書ける）
-                CornerButton(if (guardOn) "✋ 手を置く範囲 入" else "手を置く範囲 切", selected = guardOn, blocked = w) {
+                CornerButton(if (guardOn) "手を置く範囲 入" else "手を置く範囲 切", selected = guardOn, blocked = w) {
                     guardOn = !guardOn
                     prefs.guardOn = guardOn
                     prefs.applyTo(view.palm)
@@ -1028,14 +1028,14 @@ private fun CornerButton(
             .border(1.dp, if (selected || strong) Accent else Color(0xFFBBBBBB), shape)
             // 線を書いている途中に触れても押した事にしない
             .clickable(enabled = enabled) { if (!blocked()) onClick() }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) {
             Box(Modifier.size(18.dp).background(Color(dot), CircleShape).border(1.dp, Color(0xFF999999), CircleShape))
             Spacer(Modifier.width(5.dp))
         }
-        Text(label, fontSize = 14.sp, color = fg, fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+        Text(label, fontSize = 13.sp, color = fg, fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
 }
 

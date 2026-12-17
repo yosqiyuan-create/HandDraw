@@ -48,9 +48,10 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putFloat("palmMaxMm2", v).apply()
 
     /** 手を置く範囲を使う */
+    /** 手を置く範囲の入り切り。覚えずに、アプリを開く度に「入」から始める（v1.0.12） */
     var guardOn: Boolean
-        get() = sp.getBoolean("guardOn", true)
-        set(v) = sp.edit().putBoolean("guardOn", v).apply()
+        get() = sessionGuardOn
+        set(v) { sessionGuardOn = v }
 
     /** true = 右手で書く */
     var rightHanded: Boolean
@@ -93,6 +94,8 @@ class Prefs(ctx: Context) {
     fun setPenLevel(pen: String, l: Int) = sp.edit().putInt("level_$pen", l).apply()
 
     companion object {
+        /** 手を置く範囲（このアプリを開いている間だけ覚える） */
+        @Volatile var sessionGuardOn: Boolean = true
         /** AI ボタンで開く場所（設定画面で変えられる） */
         const val DEFAULT_PALM_MM = 20f
         const val DEFAULT_MUSE_URL = "https://claude.ai/new"

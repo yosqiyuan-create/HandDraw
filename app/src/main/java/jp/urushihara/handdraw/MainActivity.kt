@@ -41,6 +41,8 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 開く度に「手を置く範囲」は入った状態から始める（前回切ったままにしない）
+        if (savedInstanceState == null) jp.urushihara.handdraw.util.Prefs.sessionGuardOn = true
         // 前回の異常終了の内容が残っていれば、全文を出す
         val crash = File(filesDir, HandDrawApp.CRASH_FILE)
         if (crash.exists()) {

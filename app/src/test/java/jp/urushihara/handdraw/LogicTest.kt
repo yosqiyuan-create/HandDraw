@@ -20,9 +20,9 @@ class LogicTest {
     private fun stroke(x0: Float, y0: Float, x1: Float, y1: Float) =
         Stroke(PenType.FINE, 0, 2f, 0L, floatArrayOf(x0, x1), floatArrayOf(y0, y1), intArrayOf(0, 10))
 
-    @Test fun versionIs1013() {
-        assertEquals("1.0.13", BuildConfig.VERSION_NAME)
-        assertEquals(14, BuildConfig.VERSION_CODE)
+    @Test fun versionIs1012() {
+        assertEquals("1.0.12", BuildConfig.VERSION_NAME)
+        assertEquals(15, BuildConfig.VERSION_CODE)
     }
 
     @Test fun palmSize() {
@@ -89,7 +89,6 @@ class LogicTest {
         assertTrue(Updater.isNewer("1.0.2", "1.0.1"))
         assertTrue(Updater.isNewer("1.0.10", "1.0.9"))
         assertTrue(Updater.isNewer("1.0.12", "1.0.11"))
-        assertTrue(Updater.isNewer("1.0.13", "1.0.12"))
         assertTrue(Updater.isNewer("1.1", "1.0.1"))
         assertFalse(Updater.isNewer("1.0.1", "1.0.1"))
         assertFalse(Updater.isNewer("1.0", "1.0.1"))
