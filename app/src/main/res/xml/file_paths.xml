@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="share" path="share/" />
     <cache-path name="update" path="update/" />
+    <external-files-path name="illust" path="Pictures/HandDraw/" />
 </paths>

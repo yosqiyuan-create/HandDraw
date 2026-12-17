@@ -89,6 +89,7 @@ import jp.urushihara.handdraw.recog.LineResult
 import jp.urushihara.handdraw.util.AiHelper
 import jp.urushihara.handdraw.util.ErrorReporter
 import jp.urushihara.handdraw.util.Exporter
+import jp.urushihara.handdraw.util.IllustrationHelper
 import jp.urushihara.handdraw.util.Prefs
 import jp.urushihara.handdraw.util.copyToClipboard
 import kotlinx.coroutines.Dispatchers
@@ -152,6 +153,7 @@ fun EditorScreen(
     var aiDialog by remember { mutableStateOf(false) }
     var pdfSaved by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var pendingPdf by remember { mutableStateOf<List<Page>?>(null) }
+    var illus by remember { mutableStateOf<Pair<IllustrationHelper.Saved, Boolean>?>(null) } // 保存した PNG と、Muse が共有先にあるか
 
     val currentPage by rememberUpdatedState(page)
     val view = remember { InkCanvasView(ctx) }
@@ -323,6 +325,38 @@ fun EditorScreen(
             } catch (t: Throwable) {
                 busy = null
                 ErrorReporter.report(t, "PDF の保存に失敗しました")
+            }
+        }
+    }
+
+    fun openShare(saved: IllustrationHelper.Saved) {
+        try {
+            ctx.startActivity(Intent.createChooser(IllustrationHelper.shareIntent(saved), "Muse を選んでください"))
+        } catch (t: Throwable) {
+            ErrorReporter.report(t, "共有画面を開けませんでした（PNG は保存済み、質問文はコピー済みです）")
+        }
+    }
+
+    /** 「イラストにする」：今のページの絵を PNG に保存 → 質問文をコピー → 共有画面（Muse へ） */
+    fun makeIllustration() {
+        val target = currentPage
+        val idx = safeIndex
+        scope.launch {
+            try {
+                busy = "絵を PNG にしています…"
+                NoteRepository.flush()
+                val saved = withContext(Dispatchers.IO) { IllustrationHelper.savePng(ctx, note, note.pages.indexOf(target).takeIf { it >= 0 } ?: idx) }
+                copyToClipboard(ctx, "HandDraw 質問文", IllustrationHelper.PROMPT)
+                busy = null
+                val museFound = IllustrationHelper.museTargets(ctx, IllustrationHelper.shareIntent(saved)).isNotEmpty()
+                illus = saved to museFound
+                if (museFound) openShare(saved)
+            } catch (e: IllustrationHelper.NothingToDrawException) {
+                busy = null
+                toast(ctx, e.message ?: "このページには絵がありません")
+            } catch (t: Throwable) {
+                busy = null
+                ErrorReporter.report(t, "イラスト用の PNG を保存できませんでした")
             }
         }
     }
@@ -521,6 +555,7 @@ fun EditorScreen(
                     }
                     Section("AI") {
                         ToolChip("AI に聞く（Claude）", selected = false) { aiDialog = true }
+                        ToolChip("イラストにする（Muse へ）", selected = false) { makeIllustration() }
                     }
                     Section("その他") {
                         ToolChip("ノートの名前を変える", selected = false) { renaming = true }
@@ -592,6 +627,32 @@ fun EditorScreen(
                 }) { Text("開く") }
             },
             dismissButton = { TextButton(onClick = { pdfSaved = null }) { Text("OK") } },
+        )
+    }
+    illus?.let { (saved, museFound) ->
+        AlertDialog(
+            onDismissRequest = { illus = null },
+            title = { Text("イラストにする") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("今のページの絵を PNG で保存しました。元のノートと絵はそのままです。", fontSize = 15.sp)
+                    Text("保存した場所：", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                    Text(saved.where.substringBeforeLast('/') + "/", fontSize = 14.sp)
+                    Text("ファイル名：", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text(saved.fileName, fontSize = 14.sp)
+                    Text("次の質問文をコピーしました：", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                    Text("「${IllustrationHelper.PROMPT}」", fontSize = 14.sp)
+                    if (museFound) {
+                        Text("共有画面で「Muse」を選び、送信してください。質問文が入っていない時は、入力欄に貼り付けてください。",
+                            fontSize = 14.sp, color = Accent, modifier = Modifier.padding(top = 8.dp))
+                    } else {
+                        Text("Muse アプリが共有先に見つかりませんでした。Muse アプリを入れてから「共有画面を開く」を押すか、Muse で上の PNG を選び、質問文を貼り付けてください。",
+                            fontSize = 14.sp, color = Color(0xFFC62828), modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { openShare(saved) }) { Text("共有画面を開く") } },
+            dismissButton = { TextButton(onClick = { illus = null }) { Text("閉じる") } },
         )
     }
     if (confirmImageDelete) {
