@@ -6,7 +6,7 @@ import android.net.Uri
 
 /**
  * AI ボタン：アプリの中から AI は呼ばない。
- * 質問文を組み立ててクリップボードにコピーし、ブラウザで Muse を開くところまで。
+ * 質問文を組み立ててクリップボードにコピーし、ブラウザで Claude を開くところまで。
  * 貼り付けと送信は本人が行う。
  */
 object AiHelper {
@@ -29,7 +29,7 @@ object AiHelper {
     }
 
     fun copyAndOpen(ctx: Context, prompt: String, url: String) {
-        copyToClipboard(ctx, "HandDraw → Muse", prompt)
+        copyToClipboard(ctx, "HandDraw 質問文", prompt)
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(i)
     }

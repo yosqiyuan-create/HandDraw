@@ -14,6 +14,7 @@ import android.view.View
 import jp.urushihara.handdraw.model.PAGE_H
 import jp.urushihara.handdraw.model.PAGE_W
 import jp.urushihara.handdraw.model.Page
+import jp.urushihara.handdraw.model.PageImage
 import jp.urushihara.handdraw.model.PenType
 import jp.urushihara.handdraw.model.Stroke
 import java.util.WeakHashMap
@@ -29,13 +30,29 @@ import kotlin.math.min
  */
 class InkCanvasView(context: Context) : View(context) {
 
-    enum class Tool { PEN, ERASER, LASSO }
+    enum class Tool { PEN, ERASER, LASSO, IMAGE }
 
     interface Listener {
         fun onStrokesChanged(strokes: List<Stroke>)
         fun onHistoryChanged()
         fun onLassoFinished(selected: List<Stroke>)
+        /** 「図形」で線を綺麗に直した */
+        fun onShapeFixed(kind: ShapeFixer.Kind) {}
+        /** 写真を動かした・大きさを変えた */
+        fun onImagesChanged() {}
+        /** 写真を選んだ（null は選択なし） */
+        fun onImageSelected(id: String?) {}
     }
+
+    /** true の時、描いた線が丸・四角・直線・矢印なら綺麗に直す */
+    var shapeMode: Boolean = false
+
+    /** 「範囲」で囲んだ線 */
+    val selectedStrokes: List<Stroke> get() = selection
+
+    /** 写真を動かすモードで選んでいる写真 */
+    var selectedImageId: String? = null
+        set(v) { field = v; invalidate() }
 
     var listener: Listener? = null
 
@@ -103,6 +120,7 @@ class InkCanvasView(context: Context) : View(context) {
         style = Paint.Style.STROKE; color = 0xFF555555.toInt(); strokeWidth = 1.5f
     }
 
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val guardFill = Paint().apply { color = 0x14000000 }
     private val guardEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0x55000000; strokeWidth = 2f
@@ -211,7 +229,10 @@ class InkCanvasView(context: Context) : View(context) {
         c.drawRect(4f, 6f, PAGE_W + 4f, PAGE_H + 6f, shadowPaint)
         c.clipRect(0f, 0f, PAGE_W, PAGE_H)
         val p = page
-        if (p != null) InkRenderer.drawPaper(c, p.paper, p.bgColor)
+        if (p != null) {
+            InkRenderer.drawPaper(c, p.paper, p.bgColor)
+            InkRenderer.drawImages(c, p.images)
+        }
         InkRenderer.drawStrokes(c, strokes)
         c.restore()
     }
@@ -249,6 +270,17 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(it[0], it[1], it[2], cursorPaint)
         }
         canvas.restore()
+        // 写真を動かすモード：選んだ写真の枠と、大きさを変える丸
+        if (tool == Tool.IMAGE) {
+            selectedImage()?.let { im ->
+                canvas.save(); canvas.concat(viewMatrix)
+                lassoPaint.strokeWidth = 3f / currentScale()
+                canvas.drawRect(im.x, im.y, im.x + im.w, im.y + im.h, lassoPaint)
+                handlePaint.color = 0xFF1A73E8.toInt()
+                canvas.drawCircle(im.x + im.w, im.y + im.h, handleRadius(), handlePaint)
+                canvas.restore()
+            }
+        }
         // 手を置く範囲（ここで始まったタッチは描かない）を薄く表示
         palm.guardRect(width.toFloat(), height.toFloat())?.let { g ->
             canvas.drawRect(g[0], g[1], g[2], g[3], guardFill)
@@ -323,6 +355,7 @@ class InkCanvasView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (tool == Tool.IMAGE) { imageTouch(e); return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -474,11 +507,19 @@ class InkCanvasView(context: Context) : View(context) {
                     val s = Stroke(curPen, color, strokeWidth, curT0 + System.currentTimeMillis() - android.os.SystemClock.uptimeMillis(),
                         curXs.copyOf(curN), curYs.copyOf(curN), curDt.copyOf(curN))
                     val before = strokes
-                    strokes = before + s
+                    val fixed = if (shapeMode) try { ShapeFixer.fix(s, before.lastOrNull()) } catch (_: Throwable) { null } else null
+                    strokes = when {
+                        fixed == null -> before + s
+                        fixed.removePrevious -> before.dropLast(1) + fixed.strokes
+                        else -> before + fixed.strokes
+                    }
                     page?.strokes = strokes
                     pushHistory(before)
+                    // 図形に直した時は「手描きのまま」も1段として残す（1回目の「戻す」で手描きに戻る）
+                    if (fixed != null) pushHistory(before + s)
+                    if (fixed != null) { cacheValid = false; listener?.onShapeFixed(fixed.kind) }
                     val bmp = cache
-                    if (cacheValid && bmp != null && s.pen != PenType.HIGHLIGHTER) {
+                    if (fixed == null && cacheValid && bmp != null && s.pen != PenType.HIGHLIGHTER) {
                         val c = Canvas(bmp)
                         c.concat(viewMatrix)
                         c.clipRect(0f, 0f, PAGE_W, PAGE_H)
@@ -659,6 +700,66 @@ class InkCanvasView(context: Context) : View(context) {
         }
         listener?.onLassoFinished(sel)
     }
+
+    // ---------- 写真を動かす・大きさを変える ----------
+
+    private enum class ImgDrag { NONE, MOVE, RESIZE }
+    private var imgDrag = ImgDrag.NONE
+    private var imgOffX = 0f
+    private var imgOffY = 0f
+    private var imgAspect = 1f
+    private var imgChanged = false
+
+    private fun selectedImage(): PageImage? = page?.images?.firstOrNull { it.id == selectedImageId }
+
+    private fun handleRadius(): Float = 26f * resources.displayMetrics.density / currentScale()
+
+    private fun imageTouch(e: MotionEvent) {
+        val p = toPage(e.getX(0), e.getY(0))
+        val x = p[0]; val y = p[1]
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                imgChanged = false
+                val sel = selectedImage()
+                if (sel != null && hypot(x - (sel.x + sel.w), y - (sel.y + sel.h)) <= handleRadius() * 1.4f) {
+                    imgDrag = ImgDrag.RESIZE; imgAspect = sel.h / max(1f, sel.w)
+                    return
+                }
+                val hit = page?.images?.lastOrNull { x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h }
+                if (hit != null) {
+                    if (hit.id != selectedImageId) { selectedImageId = hit.id; listener?.onImageSelected(hit.id) }
+                    imgDrag = ImgDrag.MOVE; imgOffX = x - hit.x; imgOffY = y - hit.y
+                } else {
+                    imgDrag = ImgDrag.NONE
+                    if (selectedImageId != null) { selectedImageId = null; listener?.onImageSelected(null) }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val im = selectedImage() ?: return
+                when (imgDrag) {
+                    ImgDrag.MOVE -> {
+                        im.x = (x - imgOffX).coerceIn(-im.w * 0.8f, PAGE_W - im.w * 0.2f)
+                        im.y = (y - imgOffY).coerceIn(-im.h * 0.8f, PAGE_H - im.h * 0.2f)
+                    }
+                    ImgDrag.RESIZE -> {
+                        val nw = (x - im.x).coerceIn(40f, PAGE_W * 1.5f)
+                        im.w = nw; im.h = nw * imgAspect
+                    }
+                    ImgDrag.NONE -> return
+                }
+                imgChanged = true
+                invalidateCache()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                imgDrag = ImgDrag.NONE
+                if (imgChanged) { imgChanged = false; listener?.onImagesChanged() }
+            }
+        }
+    }
+
+    /** 写真を足した・消した時に描き直す */
+    fun refreshImages() = invalidateCache()
 
     private fun pointInPolygon(x: Float, y: Float, px: FloatArray, py: FloatArray): Boolean {
         var inside = false

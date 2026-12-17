@@ -24,7 +24,7 @@ class ErrorActivity : Activity() {
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         root.addView(TextView(this).apply {
-            this.text = "エラーが起きました。下の「全文をコピー」を押して、そのまま Muse に貼り付けてください。"
+            this.text = "エラーが起きました。下の「全文をコピー」を押して、そのまま Claude に貼り付けてください。"
             textSize = 18f
         })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

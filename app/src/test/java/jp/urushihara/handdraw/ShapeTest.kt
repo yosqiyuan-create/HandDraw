@@ -1,0 +1,83 @@
+package jp.urushihara.handdraw
+
+import jp.urushihara.handdraw.ink.ShapeFixer
+import jp.urushihara.handdraw.model.ExportFile
+import jp.urushihara.handdraw.model.Note
+import jp.urushihara.handdraw.model.Page
+import jp.urushihara.handdraw.model.PageImage
+import jp.urushihara.handdraw.model.PenType
+import jp.urushihara.handdraw.model.Stroke
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+class ShapeTest {
+    private val rnd = Random(1)
+    private fun st(pts: List<Pair<Float, Float>>) = Stroke(PenType.FINE, 0, 2f, 0L,
+        pts.map { it.first }.toFloatArray(), pts.map { it.second }.toFloatArray(), IntArray(pts.size) { it * 10 })
+    private fun jitter(v: Float) = v + (rnd.nextFloat() - 0.5f) * 4f
+    private fun poly(vararg c: Pair<Float, Float>, step: Int = 20): List<Pair<Float, Float>> {
+        val out = ArrayList<Pair<Float, Float>>()
+        for (i in 0 until c.size - 1) for (k in 0 until step) {
+            val t = k / step.toFloat()
+            out.add(jitter(c[i].first + (c[i + 1].first - c[i].first) * t) to jitter(c[i].second + (c[i + 1].second - c[i].second) * t))
+        }
+        out.add(c.last()); return out
+    }
+
+    @Test fun circle() {
+        val pts = (0..80).map { val a = it / 80.0 * 2 * Math.PI * 1.02; jitter((300 + 100 * cos(a)).toFloat()) to jitter((300 + 100 * sin(a)).toFloat()) }
+        val r = ShapeFixer.fix(st(pts), null)!!
+        assertEquals(ShapeFixer.Kind.CIRCLE, r.kind)
+        assertTrue(r.strokes.all { it.shape })
+    }
+
+    @Test fun rect() {
+        val r = ShapeFixer.fix(st(poly(100f to 100f, 400f to 100f, 400f to 300f, 100f to 300f, 102f to 104f)), null)!!
+        assertEquals(ShapeFixer.Kind.RECT, r.kind)
+        assertEquals(5, r.strokes[0].size)
+    }
+
+    @Test fun line() {
+        val r = ShapeFixer.fix(st(poly(100f to 100f, 400f to 104f)), null)!!
+        assertEquals(ShapeFixer.Kind.LINE, r.kind)
+        assertEquals(r.strokes[0].ys[0], r.strokes[0].ys[1]) // ほぼ水平はまっすぐに
+    }
+
+    @Test fun arrowOneStroke() {
+        val r = ShapeFixer.fix(st(poly(100f to 300f, 400f to 300f, 360f to 270f, 400f to 300f, 360f to 330f, step = 15)), null)!!
+        assertEquals(ShapeFixer.Kind.ARROW, r.kind)
+        assertEquals(2, r.strokes.size)
+    }
+
+    @Test fun arrowHeadAfterLine() {
+        val line = ShapeFixer.fix(st(poly(100f to 300f, 400f to 300f)), null)!!.strokes[0]
+        val r = ShapeFixer.fix(st(poly(370f to 275f, 400f to 300f, 370f to 325f, step = 8)), line)!!
+        assertEquals(ShapeFixer.Kind.ARROW, r.kind)
+        assertTrue(r.removePrevious)
+    }
+
+    @Test fun letterIsNotShape() {
+        // 「し」のような字
+        assertNull(ShapeFixer.fix(st(poly(100f to 100f, 100f to 250f, 130f to 290f, 180f to 280f, 210f to 240f)), null))
+    }
+
+    @Test fun jsonWithImagesAndOldFormat() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val n = Note(title = "写真", pages = listOf(Page(images = listOf(PageImage(file = "a.jpg", x = 1f, y = 2f, w = 3f, h = 4f)))))
+        val text = json.encodeToString(ExportFile.serializer(), ExportFile(notes = listOf(n), images = mapOf("a.jpg" to "AAAA")))
+        val back = json.decodeFromString(ExportFile.serializer(), text)
+        assertEquals("a.jpg", back.notes[0].pages[0].images[0].file)
+        assertEquals("AAAA", back.images["a.jpg"])
+        // 前の版の JSON（images も shape も無い）も読める
+        val old = """{"format":"handdraw","version":1,"notes":[{"id":"x","title":"t","pages":[{"strokes":[{"pen":"FINE","color":0,"width":2.0,"t0":0,"xs":[1.0],"ys":[1.0],"dt":[0]}]}]}]}"""
+        val o = json.decodeFromString(ExportFile.serializer(), old)
+        assertEquals(0, o.notes[0].pages[0].images.size)
+        assertEquals(false, o.notes[0].pages[0].strokes[0].shape)
+    }
+}

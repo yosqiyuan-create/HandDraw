@@ -32,7 +32,48 @@ object Exporter {
         return f
     }
 
-    /** PDF は線をそのまま（ベクターで）描くので、拡大しても粗くならない。A4 サイズ。 */
+    /**
+     * PDF を書き出す（A4）。背景・罫線・貼った写真・手書き・綺麗に直した図形を全部入れる。
+     * 線はそのまま（ベクターで）描くので、拡大しても粗くならない。
+     */
+    fun writePdf(out: java.io.OutputStream, pages: List<Page>) {
+        val doc = PdfDocument()
+        try {
+            val w = 595; val h = 842
+            pages.forEachIndexed { i, p ->
+                val info = PdfDocument.PageInfo.Builder(w, h, i + 1).create()
+                val pg = doc.startPage(info)
+                pg.canvas.scale(w / PAGE_W, h / PAGE_H)
+                InkRenderer.drawPage(pg.canvas, p)
+                doc.finishPage(pg)
+            }
+            doc.writeTo(out)
+        } finally {
+            doc.close()
+        }
+    }
+
+    /** 保存先（content:// の URI）を、人が読める場所の名前にする */
+    fun describeLocation(ctx: Context, uri: android.net.Uri): String {
+        val name = try {
+            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Throwable) { null }
+        val docId = try { android.provider.DocumentsContract.getDocumentId(uri) } catch (_: Throwable) { null }
+        val place = when {
+            uri.authority == "com.android.externalstorage.documents" && docId != null -> {
+                val parts = docId.split(":", limit = 2)
+                val root = if (parts[0] == "primary") "内部ストレージ" else "SD カード（${parts[0]}）"
+                root + "/" + parts.getOrElse(1) { "" }
+            }
+            uri.authority == "com.android.providers.downloads.documents" -> "ダウンロード/" + (name ?: "")
+            uri.authority?.contains("google.android.apps.docs") == true -> "Google ドライブ/" + (name ?: "")
+            else -> (name ?: "") + "（" + (uri.authority ?: "") + "）"
+        }
+        return place
+    }
+
     fun pdf(ctx: Context, note: Note, pages: List<Page>, name: String): File {
         val doc = PdfDocument()
         val w = 595; val h = 842

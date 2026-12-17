@@ -11,9 +11,17 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("fingerDraws", true)
         set(v) = sp.edit().putBoolean("fingerDraws", v).apply()
 
+    /** AI ボタンで開く場所。以前の初期値（Meta AI）のままなら Claude にする */
     var museUrl: String
-        get() = sp.getString("museUrl", DEFAULT_MUSE_URL) ?: DEFAULT_MUSE_URL
+        get() = (sp.getString("museUrl", DEFAULT_MUSE_URL) ?: DEFAULT_MUSE_URL).let { if (it == OLD_DEFAULT_URL) DEFAULT_MUSE_URL else it }
         set(v) = sp.edit().putString("museUrl", v).apply()
+
+    /** カラーホイールで選んだ色（新しい順、最大 8 色）。次回も上に並べる */
+    var recentColors: List<Int>
+        get() = (sp.getString("recentColors", "") ?: "").split(',').mapNotNull { it.toLongOrNull()?.toInt() }
+        set(v) = sp.edit().putString("recentColors", v.distinct().take(8).joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() }).apply()
+
+    fun addRecentColor(c: Int) { recentColors = listOf(c) + recentColors.filter { it != c } }
 
     var defaultPaper: String
         get() = sp.getString("defaultPaper", "RULED") ?: "RULED"
@@ -68,8 +76,9 @@ class Prefs(ctx: Context) {
     fun setPenLevel(pen: String, l: Int) = sp.edit().putInt("level_$pen", l).apply()
 
     companion object {
-        /** AI ボタンで開く Muse の場所（設定画面で変えられる） */
+        /** AI ボタンで開く場所（設定画面で変えられる） */
         const val DEFAULT_PALM_MM = 20f
-        const val DEFAULT_MUSE_URL = "https://www.meta.ai/"
+        const val DEFAULT_MUSE_URL = "https://claude.ai/new"
+        const val OLD_DEFAULT_URL = "https://www.meta.ai/"
     }
 }

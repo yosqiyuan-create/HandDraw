@@ -10,6 +10,7 @@ import jp.urushihara.handdraw.BuildConfig
 import jp.urushihara.handdraw.model.ExportFile
 import jp.urushihara.handdraw.model.Note
 import jp.urushihara.handdraw.model.Page
+import jp.urushihara.handdraw.model.PageImage
 import jp.urushihara.handdraw.util.ErrorReporter
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -37,6 +38,7 @@ object NoteRepository {
         private set
 
     fun init(ctx: Context) {
+        ImageStore.init(ctx)
         dir = File(ctx.filesDir, "notes").apply { mkdirs() }
         notes.clear()
         dir.listFiles { f -> f.name.endsWith(".json") }?.forEach { f ->
@@ -49,7 +51,12 @@ object NoteRepository {
                 ErrorReporter.report(t, "ノートファイルの読み込みに失敗しました: ${f.name}\n（ファイルは .broken を付けて残してあります）")
             }
         }
+        // ノートを消した後などに残った写真を片付ける（1日以上前のものだけ）
+        try { ImageStore.cleanUp(usedImages(notes.values)) } catch (_: Throwable) {}
     }
+
+    fun usedImages(list: Collection<Note>): Set<String> =
+        list.flatMap { n -> n.pages.flatMap { p -> p.images.map { it.file } } }.toSet()
 
     fun all(): List<Note> = notes.values.sortedByDescending { it.updatedAt }
 
@@ -89,7 +96,8 @@ object NoteRepository {
         // 書き込みは別スレッド。ストロークのリストは差し替え式なので、そのまま渡して良い
         val snapshot = targets.map { n ->
             Note(n.id, n.title, n.createdAt, n.updatedAt, n.pages.map { p ->
-                Page(p.id, p.strokes, p.paper, p.bgColor, p.text, p.updatedAt)
+                Page(p.id, p.strokes, p.paper, p.bgColor, p.text, p.updatedAt,
+                    p.images.map { PageImage(it.id, it.file, it.x, it.y, it.w, it.h) })
             })
         }
         io.execute {
@@ -138,24 +146,25 @@ object NoteRepository {
 
     // ---------- 書き出し・読み込み ----------
 
-    fun exportJson(list: List<Note>): String =
-        json.encodeToString(ExportFile.serializer(), ExportFile(appVersion = BuildConfig.VERSION_NAME, notes = list))
+    fun exportJson(list: List<Note>): String {
+        val imgs = LinkedHashMap<String, String>()
+        for (name in usedImages(list)) ImageStore.toBase64(name)?.let { imgs[name] = it }
+        return json.encodeToString(ExportFile.serializer(), ExportFile(appVersion = BuildConfig.VERSION_NAME, notes = list, images = imgs))
+    }
 
     /**
      * JSON を読み込んでノートを追加する。同じ ID のノートが既にあれば、
      * 上書きせず「（読み込み）」付きの別ノートとして追加する。戻り値は追加した数。
      */
     fun importJson(text: String): Int {
-        val list: List<Note> = try {
-            json.decodeFromString(ExportFile.serializer(), text).notes
-        } catch (e: Exception) {
-            // 1冊だけの JSON にも対応
-            listOf(json.decodeFromString(Note.serializer(), text))
-        }
+        val ef: ExportFile? = try { json.decodeFromString(ExportFile.serializer(), text) } catch (e: Exception) { null }
+        // 1冊だけの JSON にも対応
+        val list: List<Note> = ef?.notes ?: listOf(json.decodeFromString(Note.serializer(), text))
+        ef?.images?.forEach { (name, data) -> ImageStore.writeBase64(name, data) }
         for (src in list) {
             val n = if (notes.containsKey(src.id)) {
                 Note(UUID.randomUUID().toString(), src.title + "（読み込み）", src.createdAt, src.updatedAt,
-                    src.pages.map { Page(UUID.randomUUID().toString(), it.strokes, it.paper, it.bgColor, it.text, it.updatedAt) })
+                    src.pages.map { Page(UUID.randomUUID().toString(), it.strokes, it.paper, it.bgColor, it.text, it.updatedAt, it.images) })
             } else src
             if (n.pages.isEmpty()) n.pages = listOf(Page())
             notes[n.id] = n

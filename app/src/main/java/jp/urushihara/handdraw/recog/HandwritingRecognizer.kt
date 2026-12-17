@@ -52,7 +52,7 @@ object HandwritingRecognizer {
             .also { recognizer = it }
 
     /** 文字として認識する対象（蛍光ペンは文字ではないので外す） */
-    fun textStrokes(strokes: List<Stroke>) = strokes.filter { it.pen != PenType.HIGHLIGHTER && it.size > 0 }
+    fun textStrokes(strokes: List<Stroke>) = strokes.filter { it.pen != PenType.HIGHLIGHTER && !it.shape && it.size > 0 }
 
     /** ストロークを行ごとに分けて、行ごとに候補を出す */
     suspend fun recognize(strokes: List<Stroke>): List<LineResult> {

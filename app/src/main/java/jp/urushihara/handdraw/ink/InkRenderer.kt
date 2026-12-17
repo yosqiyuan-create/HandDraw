@@ -8,6 +8,8 @@ import android.graphics.Path
 import jp.urushihara.handdraw.model.PAGE_H
 import jp.urushihara.handdraw.model.PAGE_W
 import jp.urushihara.handdraw.model.Page
+import jp.urushihara.handdraw.model.PageImage
+import jp.urushihara.handdraw.data.ImageStore
 import jp.urushihara.handdraw.model.PaperType
 import jp.urushihara.handdraw.model.PenType
 import jp.urushihara.handdraw.model.Stroke
@@ -63,7 +65,26 @@ object InkRenderer {
 
     fun drawPage(c: Canvas, page: Page) {
         drawPaper(c, page.paper, page.bgColor)
+        drawImages(c, page.images)
         drawStrokes(c, page.strokes)
+    }
+
+    private val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val missingPaint = Paint().apply { color = 0x22000000 }
+    private val missingText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt(); textSize = 22f }
+    private val dst = android.graphics.RectF()
+
+    /** 貼った写真（紙の上、手書きの下） */
+    fun drawImages(c: Canvas, images: List<PageImage>) {
+        for (im in images) {
+            dst.set(im.x, im.y, im.x + im.w, im.y + im.h)
+            val b = ImageStore.bitmap(im.file)
+            if (b != null) c.drawBitmap(b, null, dst, imgPaint)
+            else {
+                c.drawRect(dst, missingPaint)
+                c.drawText("写真が見つかりません", im.x + 10f, im.y + 30f, missingText)
+            }
+        }
     }
 
     fun drawStroke(c: Canvas, s: Stroke, alphaOverride: Int = -1) {
@@ -80,15 +101,19 @@ object InkRenderer {
         }
         strokePaint.color = color
         if (alphaOverride >= 0) strokePaint.alpha = alphaOverride
-        when (s.pen) {
-            PenType.BRUSH -> {
+        when {
+            s.shape && s.pen != PenType.HIGHLIGHTER -> {
+                strokePaint.strokeWidth = s.width
+                c.drawPath(pathOf(s), strokePaint)
+            }
+            s.pen == PenType.BRUSH -> {
                 val w = brushWidths(s)
                 for (i in 1 until s.size) {
                     strokePaint.strokeWidth = (w[i - 1] + w[i]) / 2f
                     c.drawLine(s.xs[i - 1], s.ys[i - 1], s.xs[i], s.ys[i], strokePaint)
                 }
             }
-            PenType.HIGHLIGHTER -> {
+            s.pen == PenType.HIGHLIGHTER -> {
                 strokePaint.strokeCap = Paint.Cap.SQUARE
                 strokePaint.strokeWidth = s.width
                 c.drawPath(pathOf(s), strokePaint)
@@ -102,7 +127,10 @@ object InkRenderer {
     }
 
     /** 点の中点を結ぶ二次ベジェで、なめらかな線にする */
-    fun pathOf(s: Stroke): Path = pathCache.getOrPut(s) { buildPath(s.xs, s.ys, s.size) }
+    fun pathOf(s: Stroke): Path = pathCache.getOrPut(s) {
+        if (s.shape) Path().apply { moveTo(s.xs[0], s.ys[0]); for (i in 1 until s.size) lineTo(s.xs[i], s.ys[i]) }
+        else buildPath(s.xs, s.ys, s.size)
+    }
 
     fun buildPath(xs: FloatArray, ys: FloatArray, n: Int): Path {
         val p = Path()

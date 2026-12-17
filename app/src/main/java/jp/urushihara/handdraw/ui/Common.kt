@@ -99,7 +99,7 @@ fun ErrorDialog() {
         Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(0.92f).fillMaxSize(0.85f)) {
             Column(Modifier.padding(20.dp)) {
                 Text("エラーが起きました", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Text("「全文をコピー」を押して、そのまま Muse に貼り付けてください。", fontSize = 14.sp, color = Color(0xFF555555))
+                Text("「全文をコピー」を押して、そのまま Claude に貼り付けてください。", fontSize = 14.sp, color = Color(0xFF555555))
                 Spacer(Modifier.padding(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {

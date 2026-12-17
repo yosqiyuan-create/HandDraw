@@ -40,6 +40,8 @@ class Stroke(
     val xs: FloatArray,
     val ys: FloatArray,
     val dt: IntArray,
+    /** 「図形」で綺麗に直した線（文字の変換には使わない） */
+    val shape: Boolean = false,
 ) {
     val size: Int get() = xs.size
 
@@ -55,9 +57,23 @@ class Stroke(
     /** i..j-1 の範囲を切り出した新しいストローク */
     fun slice(from: Int, to: Int): Stroke = Stroke(
         pen, color, width, t0,
-        xs.copyOfRange(from, to), ys.copyOfRange(from, to), dt.copyOfRange(from, to)
+        xs.copyOfRange(from, to), ys.copyOfRange(from, to), dt.copyOfRange(from, to), shape
     )
 }
+
+/**
+ * ページに貼った写真。写真そのものはアプリの中（files/images/）にコピーして持つ。
+ * 位置と大きさはページ座標（左上 x, y と幅 w, 高さ h）。
+ */
+@Serializable
+class PageImage(
+    val id: String = UUID.randomUUID().toString(),
+    val file: String,
+    var x: Float,
+    var y: Float,
+    var w: Float,
+    var h: Float,
+)
 
 @Serializable
 class Page(
@@ -68,6 +84,8 @@ class Page(
     /** 「文章にする」で作ったテキスト（編集可）。検索の索引にもなる。 */
     var text: String = "",
     var updatedAt: Long = System.currentTimeMillis(),
+    /** 貼った写真（下から順に重ねる） */
+    var images: List<PageImage> = emptyList(),
 )
 
 @Serializable
@@ -87,6 +105,8 @@ class ExportFile(
     val exportedAt: Long = System.currentTimeMillis(),
     val appVersion: String = "",
     val notes: List<Note>,
+    /** 写真の中身（ファイル名 → base64）。別のタブレットでも写真が出るように一緒に入れる */
+    val images: Map<String, String> = emptyMap(),
 )
 
 /** 背景色の選択肢 */

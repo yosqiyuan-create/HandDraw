@@ -111,13 +111,13 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 }) { Text("今ダウンロードする") }
             }
 
-            SectionTitle("AI ボタン（Muse）")
+            SectionTitle("AI ボタン（Claude）")
             Text("AI ボタンは、そのページの文章を含んだ質問文をコピーして、ブラウザで下の場所を開きます。貼り付けと送信はご自身で行います。アプリから AI を直接呼ぶことはありません。",
                 fontSize = 12.sp, color = Color(0xFF777777))
             OutlinedTextField(
                 value = museUrl,
                 onValueChange = { museUrl = it; prefs.museUrl = it.trim().ifEmpty { Prefs.DEFAULT_MUSE_URL } },
-                label = { Text("Muse を開く URL") },
+                label = { Text("AI を開く URL（初期値は Claude）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             )

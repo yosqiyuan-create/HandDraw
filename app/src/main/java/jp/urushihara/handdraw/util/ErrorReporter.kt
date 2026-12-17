@@ -12,7 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * エラーは要約せず、全文を画面に出す（全文コピーして Muse に渡す運用のため）。
+ * エラーは要約せず、全文を画面に出す（全文コピーして Claude に渡す運用のため）。
  */
 object ErrorReporter {
     /** 画面に出すエラー全文。null なら非表示 */
