@@ -53,6 +53,10 @@ object IllustrationHelper {
             val bb = s.bounds(); val hw = s.width
             l = min(l, bb[0] - hw); t = min(t, bb[1] - hw); r = max(r, bb[2] + hw); b = max(b, bb[3] + hw)
         }
+        for (bz in page.beziers) {
+            val bb = bz.bounds() ?: continue
+            l = min(l, bb[0]); t = min(t, bb[1]); r = max(r, bb[2]); b = max(b, bb[3])
+        }
         val tr = if (withTrace) page.trace else null
         for (im in page.images + listOfNotNull(tr)) {
             l = min(l, im.x); t = min(t, im.y); r = max(r, im.x + im.w); b = max(b, im.y + im.h)
@@ -78,6 +82,7 @@ object IllustrationHelper {
         c.translate(-l, -t)
         if (tr != null) InkRenderer.drawTrace(c, page)
         InkRenderer.drawImages(c, page.images)
+        InkRenderer.drawBeziers(c, page.beziers)
         InkRenderer.drawStrokes(c, page.strokes)
         return bmp
     }

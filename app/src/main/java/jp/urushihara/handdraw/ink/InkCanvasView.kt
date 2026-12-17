@@ -13,6 +13,8 @@ import android.view.MotionEvent
 import android.view.View
 import jp.urushihara.handdraw.model.PAGE_H
 import jp.urushihara.handdraw.model.PAGE_W
+import jp.urushihara.handdraw.model.BezierNode
+import jp.urushihara.handdraw.model.BezierPath
 import jp.urushihara.handdraw.model.Page
 import jp.urushihara.handdraw.model.PageImage
 import jp.urushihara.handdraw.model.PenType
@@ -30,7 +32,7 @@ import kotlin.math.min
  */
 class InkCanvasView(context: Context) : View(context) {
 
-    enum class Tool { PEN, ERASER, LASSO, IMAGE }
+    enum class Tool { PEN, ERASER, LASSO, IMAGE, BEZIER }
 
     interface Listener {
         fun onStrokesChanged(strokes: List<Stroke>)
@@ -42,6 +44,8 @@ class InkCanvasView(context: Context) : View(context) {
         fun onImagesChanged() {}
         /** 写真を選んだ（null は選択なし） */
         fun onImageSelected(id: String?) {}
+        /** ベジェ曲線を選んだ・確定した時（設定の「終わる」「塗る」の表示を変えるため） */
+        fun onBezierSelected() {}
     }
 
     /** true の時、描いた線が丸・四角・直線・矢印なら綺麗に直す */
@@ -57,6 +61,11 @@ class InkCanvasView(context: Context) : View(context) {
     var listener: Listener? = null
 
     var tool: Tool = Tool.PEN
+        set(v) {
+            if (field == v) return
+            if (field == Tool.BEZIER) finishBezier()
+            field = v; invalidate()
+        }
     var pen: PenType = PenType.FINE
     var color: Int = 0xFF1A1A1A.toInt()
     var strokeWidth: Float = 2.4f
@@ -66,8 +75,14 @@ class InkCanvasView(context: Context) : View(context) {
     private var page: Page? = null
     var strokes: List<Stroke> = emptyList()
         private set
-    private val undoStack = ArrayDeque<List<Stroke>>()
-    private val redoStack = ArrayDeque<List<Stroke>>()
+    /** ベジェ曲線（ページの物と同じ） */
+    var beziers: List<BezierPath> = emptyList()
+        private set
+
+    /** 戻す・進むの1段（手書きの線とベジェ曲線をまとめて持つ） */
+    private class Snap(val strokes: List<Stroke>, val beziers: List<BezierPath>)
+    private val undoStack = ArrayDeque<Snap>()
+    private val redoStack = ArrayDeque<Snap>()
 
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
@@ -79,7 +94,7 @@ class InkCanvasView(context: Context) : View(context) {
     private val tmpPt = FloatArray(2)
 
     // ---- 描きかけ ----
-    private enum class Mode { NONE, DRAW, ERASE, LASSO, PAN, ZOOM }
+    private enum class Mode { NONE, DRAW, ERASE, LASSO, PAN, ZOOM, BEZIER }
     private var mode = Mode.NONE
     private var activeId = -1
     private var curXs = FloatArray(256)
@@ -139,6 +154,8 @@ class InkCanvasView(context: Context) : View(context) {
     fun setPage(p: Page) {
         page = p
         strokes = p.strokes
+        beziers = p.beziers
+        activeBezId = null; selectedBezId = null
         undoStack.clear(); redoStack.clear()
         clearSelection()
         resetView()
@@ -151,14 +168,24 @@ class InkCanvasView(context: Context) : View(context) {
 
     fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
-        redoStack.addLast(strokes)
-        applyStrokes(prev)
+        redoStack.addLast(Snap(strokes, beziers))
+        applySnap(prev)
     }
 
     fun redo() {
         val next = redoStack.removeLastOrNull() ?: return
-        undoStack.addLast(strokes)
-        applyStrokes(next)
+        undoStack.addLast(Snap(strokes, beziers))
+        applySnap(next)
+    }
+
+    private fun applySnap(s: Snap) {
+        val bezChanged = s.beziers !== beziers
+        beziers = s.beziers
+        page?.beziers = s.beziers
+        if (activeBezId != null && beziers.none { it.id == activeBezId }) activeBezId = null
+        if (selectedBezId != null && beziers.none { it.id == selectedBezId }) selectedBezId = null
+        applyStrokes(s.strokes)
+        if (bezChanged) listener?.onBezierSelected()
     }
 
     fun clearSelection() {
@@ -188,7 +215,9 @@ class InkCanvasView(context: Context) : View(context) {
         listener?.onHistoryChanged()
     }
 
-    private fun pushHistory(before: List<Stroke>) {
+    private fun pushHistory(before: List<Stroke>) = pushSnap(Snap(before, beziers))
+
+    private fun pushSnap(before: Snap) {
         undoStack.addLast(before)
         if (undoStack.size > 300) undoStack.removeFirst()
         redoStack.clear()
@@ -237,6 +266,7 @@ class InkCanvasView(context: Context) : View(context) {
             if (p.trace != null && (p.traceVisible || traceMode)) InkRenderer.drawTrace(c, p)
             InkRenderer.drawImages(c, p.images)
         }
+        InkRenderer.drawBeziers(c, beziers)
         InkRenderer.drawStrokes(c, strokes)
         c.restore()
     }
@@ -274,6 +304,8 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(it[0], it[1], it[2], cursorPaint)
         }
         canvas.restore()
+        // ベジェ：点と取っ手
+        if (tool == Tool.BEZIER) drawBezierHandles(canvas)
         // 写真を動かすモード：選んだ写真の枠と、大きさを変える丸
         if (tool == Tool.IMAGE) {
             selectedImage()?.let { im ->
@@ -340,6 +372,7 @@ class InkCanvasView(context: Context) : View(context) {
             tt == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws -> Mode.PAN
             tool == Tool.ERASER -> Mode.ERASE
             tool == Tool.LASSO -> Mode.LASSO
+            tool == Tool.BEZIER -> Mode.BEZIER
             else -> Mode.DRAW
         }
         drawStartTime = e.eventTime
@@ -364,12 +397,12 @@ class InkCanvasView(context: Context) : View(context) {
      * この間に画面のボタンに触れても、押した事にしない。手を置いているだけの時は false。
      */
     val isWriting: Boolean
-        get() = mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO ||
+        get() = mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO || mode == Mode.BEZIER ||
             android.os.SystemClock.uptimeMillis() - lastDrawEnd < 300
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO) lastDrawEnd = android.os.SystemClock.uptimeMillis()
+        if (mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO || mode == Mode.BEZIER) lastDrawEnd = android.os.SystemClock.uptimeMillis()
         if (tool == Tool.IMAGE) { imageTouch(e); return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -431,7 +464,7 @@ class InkCanvasView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 // システムからタッチを取り上げられた時も、書いた所までの線は残す
-                if (mode == Mode.DRAW || mode == Mode.ERASE) finish() else cancelCurrent()
+                if (mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.BEZIER) finish() else cancelCurrent()
                 mode = Mode.NONE; activeId = -1; ignored.clear(); invalidateCache()
             }
         }
@@ -446,8 +479,10 @@ class InkCanvasView(context: Context) : View(context) {
                 curN = 0; curT0 = e.eventTime; curPen = pen
                 addPoint(p[0], p[1], e.eventTime, force = true)
             }
+            Mode.BEZIER -> bezierDown(p[0], p[1])
             Mode.ERASE -> {
                 eraseSnapshot = strokes
+                eraseBezSnapshot = beziers
                 lastEraseX = p[0]; lastEraseY = p[1]
                 eraseAt(p[0], p[1])
             }
@@ -488,6 +523,7 @@ class InkCanvasView(context: Context) : View(context) {
         val x = p[0]; val y = p[1]
         when (mode) {
             Mode.DRAW -> addPoint(x, y, time, force = false)
+            Mode.BEZIER -> bezierMove(x, y)
             Mode.ERASE -> {
                 // 速く動かしても取りこぼさないように、間を埋めて消す
                 val r = eraserRadius()
@@ -548,15 +584,18 @@ class InkCanvasView(context: Context) : View(context) {
             Mode.ERASE -> {
                 eraserCursor = null
                 val snap = eraseSnapshot
-                if (snap != null && snap !== strokes) {
-                    pushHistory(snap)
+                val bsnap = eraseBezSnapshot ?: beziers
+                if (snap != null && (snap !== strokes || bsnap !== beziers)) {
+                    pushSnap(Snap(snap, bsnap))
                     page?.strokes = strokes
+                    page?.beziers = beziers
                     listener?.onStrokesChanged(strokes)
                     listener?.onHistoryChanged()
                 }
-                eraseSnapshot = null
+                eraseSnapshot = null; eraseBezSnapshot = null
                 invalidateCache()
             }
+            Mode.BEZIER -> bezierUp()
             Mode.LASSO -> finishLasso()
             else -> Unit
         }
@@ -567,8 +606,11 @@ class InkCanvasView(context: Context) : View(context) {
     private fun cancelCurrent() {
         when (mode) {
             Mode.DRAW -> curN = 0
+            Mode.BEZIER -> bezierUp()
             Mode.ERASE -> {
                 eraseSnapshot?.let { strokes = it }
+                eraseBezSnapshot?.let { beziers = it; page?.beziers = it }
+                eraseBezSnapshot = null
                 eraseSnapshot = null; eraserCursor = null
             }
             Mode.LASSO -> lassoPts.clear()
@@ -644,6 +686,13 @@ class InkCanvasView(context: Context) : View(context) {
         }
         if (changed) {
             strokes = out
+            cacheValid = false
+        }
+        // ベジェ曲線は、消しゴムが触れたら1本まるごと消す
+        if (beziers.any { it.hits(x, y, r) }) {
+            beziers = beziers.filterNot { it.hits(x, y, r) }
+            if (activeBezId != null && beziers.none { it.id == activeBezId }) activeBezId = null
+            if (selectedBezId != null && beziers.none { it.id == selectedBezId }) selectedBezId = null
             cacheValid = false
         }
     }
@@ -733,6 +782,194 @@ class InkCanvasView(context: Context) : View(context) {
         if (traceMode) listOfNotNull(page?.trace?.takeIf { page?.traceLocked != true }) else page?.images ?: emptyList()
 
     private fun selectedImage(): PageImage? = movable().firstOrNull { it.id == selectedImageId }
+
+    // ================= ベジェ曲線 =================
+
+    /** 伸ばしている途中の曲線 */
+    private var activeBezId: String? = null
+    /** 選んでいる曲線（色・塗り・消すの対象） */
+    private var selectedBezId: String? = null
+    private var eraseBezSnapshot: List<BezierPath>? = null
+    private enum class BzDrag { NONE, NEW_HANDLE, NODE, HANDLE_OUT, HANDLE_IN, TAP_LAST, TAP_FIRST }
+    private var bzDrag = BzDrag.NONE
+    private var bzPathId: String? = null
+    private var bzIndex = -1
+    private var bzStartX = 0f; private var bzStartY = 0f
+    private var bzMoved = false
+    private var bzBefore: Snap? = null
+    private var bzPushed = false
+
+    val selectedBezier: BezierPath? get() = beziers.firstOrNull { it.id == selectedBezId }
+    val bezierActive: Boolean get() = activeBezId != null
+
+    private fun nodeRadius(): Float = 20f * resources.displayMetrics.density / currentScale()
+
+    private fun bzSet(list: List<BezierPath>) {
+        if (!bzPushed) { bzBefore?.let { pushSnap(it) } ?: pushSnap(Snap(strokes, beziers)); bzPushed = true }
+        beziers = list
+        page?.beziers = list
+        invalidateCache()
+    }
+
+    private fun bzReplace(id: String, f: (BezierPath) -> BezierPath) {
+        bzSet(beziers.map { if (it.id == id) f(it) else it })
+    }
+
+    private fun bezierDown(x: Float, y: Float) {
+        bzMoved = false; bzPushed = false
+        bzBefore = Snap(strokes, beziers)
+        bzStartX = x; bzStartY = y
+        bzDrag = BzDrag.NONE
+        val r = nodeRadius()
+        val order = beziers.sortedByDescending { (if (it.id == activeBezId) 2 else 0) + (if (it.id == selectedBezId) 1 else 0) }
+        loop@ for (b in order) {
+            val showHandles = b.id == activeBezId || b.id == selectedBezId
+            for ((i, nd) in b.nodes.withIndex()) {
+                if (showHandles && nd.hasHandle) {
+                    if (hypot(nd.hx - x, nd.hy - y) <= r) { bzDrag = BzDrag.HANDLE_OUT; bzPathId = b.id; bzIndex = i; break@loop }
+                    if (hypot(nd.inX - x, nd.inY - y) <= r) { bzDrag = BzDrag.HANDLE_IN; bzPathId = b.id; bzIndex = i; break@loop }
+                }
+                if (hypot(nd.x - x, nd.y - y) <= r) {
+                    bzPathId = b.id; bzIndex = i
+                    bzDrag = when {
+                        b.id == activeBezId && i == b.nodes.size - 1 -> BzDrag.TAP_LAST
+                        b.id == activeBezId && i == 0 && b.nodes.size >= 2 && !b.closed -> BzDrag.TAP_FIRST
+                        else -> BzDrag.NODE
+                    }
+                    break@loop
+                }
+            }
+        }
+        if (bzDrag != BzDrag.NONE) {
+            selectedBezId = bzPathId
+            listener?.onBezierSelected()
+            invalidate()
+            return
+        }
+        // 何も掴んでいない：点を置く
+        val act = beziers.firstOrNull { it.id == activeBezId }
+        if (act != null) {
+            bzReplace(act.id) { it.copy(nodes = it.nodes + BezierNode(x, y)) }
+            bzPathId = act.id; bzIndex = act.nodes.size
+        } else {
+            val nb = BezierPath(nodes = listOf(BezierNode(x, y)), color = color, width = strokeWidth)
+            bzSet(beziers + nb)
+            activeBezId = nb.id; selectedBezId = nb.id
+            bzPathId = nb.id; bzIndex = 0
+            listener?.onBezierSelected()
+        }
+        bzDrag = BzDrag.NEW_HANDLE
+    }
+
+    private fun bezierMove(x: Float, y: Float) {
+        if (!bzMoved && hypot(x - bzStartX, y - bzStartY) > nodeRadius() * 0.35f) bzMoved = true
+        if (!bzMoved) return
+        val id = bzPathId ?: return
+        val i = bzIndex
+        when (bzDrag) {
+            BzDrag.NEW_HANDLE, BzDrag.HANDLE_OUT -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.copy(hx = x, hy = y) else n }) }
+            BzDrag.HANDLE_IN -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.copy(hx = 2 * n.x - x, hy = 2 * n.y - y) else n }) }
+            BzDrag.NODE, BzDrag.TAP_LAST, BzDrag.TAP_FIRST -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.moveTo(x, y) else n }) }
+            BzDrag.NONE -> Unit
+        }
+    }
+
+    private fun bezierUp() {
+        if (!bzMoved) {
+            when (bzDrag) {
+                BzDrag.TAP_LAST -> finishBezier()             // 最後の点をもう一度押した：確定
+                BzDrag.TAP_FIRST -> {                          // 最初の点を押した：閉じて確定
+                    val id = activeBezId
+                    if (id != null) bzReplace(id) { it.copy(closed = true) }
+                    finishBezier()
+                }
+                else -> Unit
+            }
+        }
+        if (bzPushed) {
+            listener?.onStrokesChanged(strokes)
+            listener?.onHistoryChanged()
+        }
+        bzDrag = BzDrag.NONE; bzPushed = false; bzBefore = null
+        invalidate()
+    }
+
+    /** 伸ばしている曲線を確定する（設定の「終わる」） */
+    fun finishBezier() {
+        if (activeBezId == null) return
+        activeBezId = null
+        invalidate()
+        listener?.onBezierSelected()
+    }
+
+    private fun bzCommand(f: () -> Unit) {
+        bzPushed = false; bzBefore = null
+        f()
+        if (bzPushed) { listener?.onStrokesChanged(strokes); listener?.onHistoryChanged(); listener?.onBezierSelected() }
+        bzPushed = false
+    }
+
+    /** 選んでいる（または伸ばしている）曲線を閉じた形にする */
+    fun closeBezier(): Boolean {
+        val b = beziers.firstOrNull { it.id == (activeBezId ?: selectedBezId) } ?: return false
+        if (b.nodes.size < 2) return false
+        bzCommand { bzReplace(b.id) { it.copy(closed = true) } }
+        selectedBezId = b.id
+        finishBezier()
+        return true
+    }
+
+    /** 選んでいる閉じた形の塗り（null で塗らない） */
+    fun setBezierFill(c: Int?): Boolean {
+        val b = selectedBezier ?: return false
+        if (!b.closed) return false
+        bzCommand { bzReplace(b.id) { it.copy(fill = c) } }
+        return true
+    }
+
+    /** 選んでいる曲線の色と太さを変える */
+    fun setBezierStyle(c: Int, w: Float) {
+        val b = selectedBezier ?: return
+        if (b.color == c && b.width == w) return
+        bzCommand { bzReplace(b.id) { it.copy(color = c, width = w) } }
+    }
+
+    fun deleteSelectedBezier(): Boolean {
+        val b = selectedBezier ?: return false
+        bzCommand { bzSet(beziers.filterNot { it.id == b.id }) }
+        if (activeBezId == b.id) activeBezId = null
+        selectedBezId = null
+        listener?.onBezierSelected()
+        return true
+    }
+
+    private val bzLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF1A73E8.toInt() }
+    private val bzNodeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private fun drawBezierHandles(canvas: Canvas) {
+        if (beziers.isEmpty()) return
+        canvas.save(); canvas.concat(viewMatrix)
+        val s = currentScale()
+        val nr = 6f * resources.displayMetrics.density / s
+        val hr = 5f * resources.displayMetrics.density / s
+        bzLine.strokeWidth = 1.5f * resources.displayMetrics.density / s
+        for (b in beziers) {
+            val showHandles = b.id == activeBezId || b.id == selectedBezId
+            for ((i, n) in b.nodes.withIndex()) {
+                if (showHandles && n.hasHandle) {
+                    canvas.drawLine(n.inX, n.inY, n.hx, n.hy, bzLine)
+                    bzNodeFill.color = 0xFF1A73E8.toInt()
+                    canvas.drawCircle(n.hx, n.hy, hr, bzNodeFill)
+                    canvas.drawCircle(n.inX, n.inY, hr, bzNodeFill)
+                }
+                val last = b.id == activeBezId && i == b.nodes.size - 1
+                bzNodeFill.color = if (last) 0xFFE53935.toInt() else 0xFFFFFFFF.toInt()
+                canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzNodeFill)
+                canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzLine)
+            }
+        }
+        canvas.restore()
+    }
 
     private fun handleRadius(): Float = 26f * resources.displayMetrics.density / currentScale()
 

@@ -98,7 +98,7 @@ object NoteRepository {
             Note(n.id, n.title, n.createdAt, n.updatedAt, n.pages.map { p ->
                 Page(p.id, p.strokes, p.paper, p.bgColor, p.text, p.updatedAt,
                     p.images.map { PageImage(it.id, it.file, it.x, it.y, it.w, it.h) },
-                    p.trace?.let { PageImage(it.id, it.file, it.x, it.y, it.w, it.h) }, p.traceAlpha, p.traceVisible, p.traceLocked)
+                    p.trace?.let { PageImage(it.id, it.file, it.x, it.y, it.w, it.h) }, p.traceAlpha, p.traceVisible, p.traceLocked, p.beziers)
             })
         }
         io.execute {
@@ -166,7 +166,7 @@ object NoteRepository {
             val n = if (notes.containsKey(src.id)) {
                 Note(UUID.randomUUID().toString(), src.title + "（読み込み）", src.createdAt, src.updatedAt,
                     src.pages.map { Page(UUID.randomUUID().toString(), it.strokes, it.paper, it.bgColor, it.text, it.updatedAt, it.images,
-                        it.trace, it.traceAlpha, it.traceVisible, it.traceLocked) })
+                        it.trace, it.traceAlpha, it.traceVisible, it.traceLocked, it.beziers) })
             } else src
             if (n.pages.isEmpty()) n.pages = listOf(Page())
             notes[n.id] = n

@@ -99,4 +99,31 @@ class ShapeTest {
         assertEquals(null, o.trace)
         assertEquals(true, o.traceVisible)
     }
+
+    @Test fun bezierSaveAndGeometry() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val bz = jp.urushihara.handdraw.model.BezierPath(
+            nodes = listOf(
+                jp.urushihara.handdraw.model.BezierNode(100f, 100f, 150f, 50f),
+                jp.urushihara.handdraw.model.BezierNode(300f, 100f, 350f, 150f),
+                jp.urushihara.handdraw.model.BezierNode(200f, 300f),
+            ),
+            color = 0xFFFF0000.toInt(), width = 4f, closed = true, fill = 0xFF00FF00.toInt(),
+        )
+        val n = Note(title = "ベジェ", pages = listOf(Page(beziers = listOf(bz))))
+        val back = json.decodeFromString(ExportFile.serializer(), json.encodeToString(ExportFile.serializer(), ExportFile(notes = listOf(n))))
+        // 点と取っ手の位置・色・塗り・閉じたかがそのまま戻る
+        assertEquals(bz, back.notes[0].pages[0].beziers[0])
+        // 閉じた形は 3 区間、取っ手の反対側は点を中心に反転
+        assertEquals(3, bz.segments().size)
+        assertEquals(50f, bz.nodes[0].inX)
+        // 曲線の上の点に当たる・遠い所には当たらない
+        assertTrue(bz.hits(100f, 100f, 2f))
+        assertTrue(!bz.hits(700f, 700f, 2f))
+        val b = bz.bounds()!!
+        assertTrue(b[0] < 100f && b[2] > 300f)
+        // 前の版の JSON（beziers が無い）も読める
+        val old = """{"notes":[{"id":"x","title":"t","pages":[{"strokes":[]}]}]}"""
+        assertEquals(0, json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0].beziers.size)
+    }
 }

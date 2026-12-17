@@ -94,6 +94,8 @@ class Page(
     var traceVisible: Boolean = true,
     /** 下絵を固定したか（固定したら動かない） */
     var traceLocked: Boolean = false,
+    /** ベジェ曲線（v1.0.9）。手書きの線の下、写真の上に描く */
+    var beziers: List<BezierPath> = emptyList(),
 )
 
 @Serializable

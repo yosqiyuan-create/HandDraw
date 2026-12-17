@@ -97,6 +97,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** ベジェ曲線のペン（色と太さを覚えるための名前） */
+private const val BEZ_KEY = "BEZIER"
+private val BEZ_WIDTHS = listOf(1.6f, 3f, 5f, 8f)
+private fun beziersKey(v: InkCanvasView): Int = System.identityHashCode(v.beziers)
+
 private fun defaultColor(p: PenType): Int = if (p == PenType.HIGHLIGHTER) HIGHLIGHT_COLORS[0] else INK_COLORS[0]
 
 /**
@@ -133,8 +138,13 @@ fun EditorScreen(
     var shapeMode by remember { mutableStateOf(prefs.shapeFix) }
     var pen by remember { mutableStateOf(runCatching { PenType.valueOf(prefs.lastPen) }.getOrDefault(PenType.FINE)) }
     var styleTick by remember { mutableIntStateOf(0) }
-    val color = remember(pen, styleTick) { prefs.penColor(pen.name, defaultColor(pen)) }
-    val level = remember(pen, styleTick) { prefs.penLevel(pen.name).coerceIn(0, 3) }
+    var bezier by remember { mutableStateOf(prefs.lastPen == BEZ_KEY) } // ベジェ曲線のペン
+    var bzTick by remember { mutableIntStateOf(0) }
+    var fillPicker by remember { mutableStateOf(false) }
+    val penKey = if (bezier) BEZ_KEY else pen.name
+    val color = remember(pen, bezier, styleTick) { prefs.penColor(penKey, if (bezier) INK_COLORS[0] else defaultColor(pen)) }
+    val level = remember(pen, bezier, styleTick) { prefs.penLevel(penKey).coerceIn(0, 3) }
+    val curWidth = if (bezier) BEZ_WIDTHS[level] else pen.widths[level]
     val recent = remember(styleTick) { prefs.recentColors }
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
@@ -224,6 +234,7 @@ fun EditorScreen(
             override fun onImagesChanged() {
                 NoteRepository.touch(note, currentPage)
             }
+            override fun onBezierSelected() { bzTick++ }
             override fun onImageSelected(id: String?) {
                 selectedImage = id
             }
@@ -235,12 +246,13 @@ fun EditorScreen(
         imageMode || traceAdjust -> InkCanvasView.Tool.IMAGE
         rangeMode -> InkCanvasView.Tool.LASSO
         eraser -> InkCanvasView.Tool.ERASER
+        bezier -> InkCanvasView.Tool.BEZIER
         else -> InkCanvasView.Tool.PEN
     }
     view.traceMode = traceAdjust
     view.pen = pen
     view.color = color
-    view.strokeWidth = pen.widths[level]
+    view.strokeWidth = curWidth
     view.fingerDraws = prefs.fingerDraws
     view.shapeMode = shapeMode && !eraser
     prefs.applyTo(view.palm)
@@ -278,13 +290,19 @@ fun EditorScreen(
     }
 
     fun pickColor(c: Int) {
-        prefs.setPenColor(pen.name, c)
+        prefs.setPenColor(penKey, c)
         eraser = false
         styleTick++
+        if (bezier) view.setBezierStyle(c, curWidth) // 選んでいる曲線の色も変える
+    }
+
+    fun setLevel(lv: Int) {
+        prefs.setPenLevel(penKey, lv); styleTick++
+        if (bezier) view.setBezierStyle(color, BEZ_WIDTHS[lv])
     }
 
     fun choosePen(p: PenType) {
-        eraser = false; pen = p; prefs.lastPen = p.name
+        eraser = false; bezier = false; pen = p; prefs.lastPen = p.name
     }
 
     // ---------- 写真を選ぶ → アプリの中へコピーして貼る ----------
@@ -524,7 +542,12 @@ fun EditorScreen(
                 HorizontalDivider(color = Line)
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Section("ペン") {
-                        PenType.entries.forEach { p -> ToolChip(p.label, selected = !eraser && pen == p) { choosePen(p) } }
+                        PenType.entries.forEach { p -> ToolChip(p.label, selected = !eraser && !bezier && pen == p) { choosePen(p) } }
+                        ToolChip("ベジェ", selected = !eraser && bezier) {
+                            eraser = false; bezier = true; prefs.lastPen = BEZ_KEY; endRange(); imageMode = false; traceAdjust = false
+                            panel = false
+                            toast(ctx, "点を置くと曲線になります。置いたまま引っ張ると曲がり具合が変わります。最後の点をもう一度押すと終わります")
+                        }
                         ToolChip("消しゴム", selected = eraser) { eraser = !eraser }
                     }
                     Section("太さ") {
@@ -533,7 +556,7 @@ fun EditorScreen(
                             Box(
                                 Modifier.size(44.dp)
                                     .border(if (lv == level) 2.dp else 1.dp, if (lv == level) Accent else Color(0xFFCCCCCC), RoundedCornerShape(8.dp))
-                                    .clickable { prefs.setPenLevel(pen.name, lv); styleTick++ },
+                                    .clickable { setLevel(lv) },
                                 contentAlignment = Alignment.Center,
                             ) { Box(Modifier.size(dot).background(Color(0xFF333333), CircleShape)) }
                         }
@@ -549,6 +572,36 @@ fun EditorScreen(
                             )
                         }
                         ToolChip("カラーホイール", selected = false) { colorPicker = true }
+                    }
+                    if (bezier) Section("ベジェ曲線") {
+                        val sel = remember(bzTick, beziersKey(view)) { view.selectedBezier }
+                        val active = remember(bzTick) { view.bezierActive }
+                        ToolChip("終わる", selected = false, enabled = active) { view.finishBezier() }
+                        ToolChip("形を閉じる", selected = false, enabled = sel != null && !sel.closed && sel.nodes.size >= 2) {
+                            if (!view.closeBezier()) toast(ctx, "点を2つ以上置いてください")
+                        }
+                        ToolChip("選んだ曲線を消す", selected = false, enabled = sel != null) { view.deleteSelectedBezier() }
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                when {
+                                    sel == null -> "塗り：曲線の点を押して選ぶと、塗る色を選べます"
+                                    !sel.closed -> "塗り：閉じた形だけ塗れます（最初の点を押すか「形を閉じる」）"
+                                    else -> "塗り：選んでいる閉じた形の中の色"
+                                }, fontSize = 13.sp, color = Color(0xFF666666),
+                            )
+                        }
+                        if (sel != null && sel.closed) {
+                            ToolChip("塗らない", selected = sel.fill == null) { view.setBezierFill(null) }
+                            (INK_COLORS + recent).distinct().forEach { c ->
+                                Box(
+                                    Modifier.size(40.dp).padding(3.dp)
+                                        .background(Color(c), RoundedCornerShape(6.dp))
+                                        .border(if (c == sel.fill) 3.dp else 1.dp, if (c == sel.fill) Accent else Color(0xFF999999), RoundedCornerShape(6.dp))
+                                        .clickable { view.setBezierFill(c) }
+                                )
+                            }
+                            ToolChip("塗る色（カラーホイール）", selected = false) { fillPicker = true }
+                        }
                     }
                     Section("用紙") {
                         PaperType.entries.forEach { t ->
@@ -708,6 +761,13 @@ fun EditorScreen(
                 showText = true
             },
         )
+    }
+    if (fillPicker) {
+        ColorPickerDialog(initial = view.selectedBezier?.fill ?: color, onDismiss = { fillPicker = false }) { c ->
+            fillPicker = false
+            prefs.addRecentColor(c); styleTick++
+            if (!view.setBezierFill(c)) toast(ctx, "閉じた形を選んでから塗ってください")
+        }
     }
     if (colorPicker) {
         ColorPickerDialog(initial = color, onDismiss = { colorPicker = false }) { c ->

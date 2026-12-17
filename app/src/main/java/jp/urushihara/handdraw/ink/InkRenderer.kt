@@ -70,6 +70,7 @@ object InkRenderer {
         drawPaper(c, page.paper, page.bgColor)
         if (withTrace) drawTrace(c, page)
         drawImages(c, page.images)
+        drawBeziers(c, page.beziers)
         drawStrokes(c, page.strokes)
     }
 
@@ -79,6 +80,37 @@ object InkRenderer {
     private val dst = android.graphics.RectF()
 
     private val tracePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val bezStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val bezFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    fun bezierPath(b: jp.urushihara.handdraw.model.BezierPath): Path {
+        val p = Path()
+        val n = b.nodes
+        if (n.isEmpty()) return p
+        p.moveTo(n[0].x, n[0].y)
+        for (s in b.segments()) p.cubicTo(s[2], s[3], s[4], s[5], s[6], s[7])
+        if (b.closed && n.size > 1) p.close()
+        return p
+    }
+
+    /** ベジェ曲線（塗り → 線の順） */
+    fun drawBeziers(c: Canvas, list: List<jp.urushihara.handdraw.model.BezierPath>) {
+        for (b in list) {
+            if (b.nodes.isEmpty()) continue
+            if (b.nodes.size == 1) {
+                bezFill.color = b.color
+                c.drawCircle(b.nodes[0].x, b.nodes[0].y, b.width / 2f, bezFill)
+                continue
+            }
+            val path = bezierPath(b)
+            val f = b.fill
+            if (b.closed && f != null) { bezFill.color = f; c.drawPath(path, bezFill) }
+            bezStroke.color = b.color; bezStroke.strokeWidth = b.width
+            c.drawPath(path, bezStroke)
+        }
+    }
 
     /** 下絵の写真（紙のすぐ上・一番下に、薄く） */
     fun drawTrace(c: Canvas, page: Page) {
