@@ -10,6 +10,11 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/png" />
         </intent>
+        <!-- 「AI に聞く」：文章を Muse アプリへ渡せるか調べるため -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
     </queries>
 
     <application

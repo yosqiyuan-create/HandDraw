@@ -111,17 +111,9 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 }) { Text("今ダウンロードする") }
             }
 
-            SectionTitle("AI ボタン（Claude）")
-            Text("AI ボタンは、そのページの文章を含んだ質問文をコピーして、ブラウザで下の場所を開きます。貼り付けと送信はご自身で行います。アプリから AI を直接呼ぶことはありません。",
+            SectionTitle("AI に聞く・イラストにする（Muse）")
+            Text("「AI に聞く」は変換した文章と質問文を、「イラストにする」は絵の PNG と質問文を、コピーして共有画面を出します。共有画面で Muse を選んで送信してください。アプリから AI を直接呼ぶことはありません。",
                 fontSize = 12.sp, color = Color(0xFF777777))
-            OutlinedTextField(
-                value = museUrl,
-                onValueChange = { museUrl = it; prefs.museUrl = it.trim().ifEmpty { Prefs.DEFAULT_MUSE_URL } },
-                label = { Text("AI を開く URL（初期値は Claude）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            )
-            TextButton(onClick = { museUrl = Prefs.DEFAULT_MUSE_URL; prefs.museUrl = Prefs.DEFAULT_MUSE_URL }) { Text("初期値に戻す") }
 
             SectionTitle("バックアップ・移動（JSON）")
             Text("タブレット2台の間でノートを移す時や、バックアップに使います。読み込むと、今のノートに追加されます（上書きはしません）。",

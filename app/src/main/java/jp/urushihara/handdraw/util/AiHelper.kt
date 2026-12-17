@@ -28,6 +28,12 @@ object AiHelper {
         if (kind == Kind.FREE) { appendLine(); append("質問：") }
     }
 
+    /** 質問文（文章入り）を渡す共有の Intent。Muse アプリへ渡す（v1.0.11 から。Claude をブラウザで開くのはやめた） */
+    fun shareIntent(prompt: String): Intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, prompt)
+    }
+
     fun copyAndOpen(ctx: Context, prompt: String, url: String) {
         copyToClipboard(ctx, "HandDraw 質問文", prompt)
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

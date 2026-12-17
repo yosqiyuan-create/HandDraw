@@ -168,6 +168,7 @@ fun EditorScreen(
     var renaming by remember { mutableStateOf(false) }
     var colorPicker by remember { mutableStateOf(false) }
     var aiDialog by remember { mutableStateOf(false) }
+    var aiShared by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // コピーした質問文と、Muse が共有先にあるか
     var pdfSaved by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var pendingPdf by remember { mutableStateOf<List<Page>?>(null) }
     var illus by remember { mutableStateOf<Pair<IllustrationHelper.Saved, Boolean>?>(null) } // 保存した PNG と、Muse が共有先にあるか
@@ -726,7 +727,7 @@ fun EditorScreen(
                         }
                     }
                     Section("AI") {
-                        ToolChip("AI に聞く（Claude）", selected = false) { aiDialog = true }
+                        ToolChip("AI に聞く（Muse へ）", selected = false) { aiDialog = true }
                         ToolChip("イラストにする（Muse へ）", selected = false) { askIllus() }
                     }
                     Section("その他") {
@@ -787,6 +788,46 @@ fun EditorScreen(
             noteTitle = note.title, pageNo = safeIndex + 1, text = pageText, url = prefs.museUrl,
             onConvert = { aiDialog = false; runConvert(view.strokes, "ページ全体") },
             onDismiss = { aiDialog = false },
+            onShare = { prompt ->
+                aiDialog = false
+                try {
+                    // 変換した文章と質問文をコピー → 共有画面（Muse へ）。Muse を選ぶ所と送信は本人
+                    copyToClipboard(ctx, "HandDraw 質問文", prompt)
+                    val intent = AiHelper.shareIntent(prompt)
+                    val museFound = IllustrationHelper.museTargets(ctx, intent).isNotEmpty()
+                    aiShared = prompt to museFound
+                    if (museFound) ctx.startActivity(Intent.createChooser(intent, "Muse を選んでください"))
+                } catch (t: Throwable) {
+                    ErrorReporter.report(t, "共有画面を開けませんでした（質問文はコピー済みです）")
+                }
+            },
+        )
+    }
+    aiShared?.let { (prompt, museFound) ->
+        AlertDialog(
+            onDismissRequest = { aiShared = null },
+            title = { Text("AI に聞く（Muse）") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("変換した文章と質問文をコピーしました。", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    if (museFound) {
+                        Text("共有画面で「Muse」を選び、送信してください。文章が入っていない時は、入力欄に貼り付けてください。",
+                            fontSize = 14.sp, color = Accent, modifier = Modifier.padding(top = 8.dp))
+                    } else {
+                        Text("Muse アプリが共有先に見つかりませんでした。Muse アプリを入れてから「共有画面を開く」を押すか、Muse を開いて入力欄に貼り付けてください（コピー済みです）。",
+                            fontSize = 14.sp, color = Color(0xFFC62828), modifier = Modifier.padding(top = 8.dp))
+                    }
+                    Text("コピーした内容：", fontSize = 13.sp, color = Color(0xFF666666), modifier = Modifier.padding(top = 8.dp))
+                    Text(prompt, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try { ctx.startActivity(Intent.createChooser(AiHelper.shareIntent(prompt), "Muse を選んでください")) }
+                    catch (t: Throwable) { ErrorReporter.report(t, "共有画面を開けませんでした（質問文はコピー済みです）") }
+                }) { Text("共有画面を開く") }
+            },
+            dismissButton = { TextButton(onClick = { aiShared = null }) { Text("閉じる") } },
         )
     }
     pdfSaved?.let { (where, uri) ->
@@ -983,11 +1024,11 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 
 /**
  * AI に渡す質問文を作る画面。アプリから AI は呼ばない。
- * 質問文をコピーして、ブラウザで Claude を開くところまで。貼り付けと送信は本人が行う。
+ * 文章と質問文をコピーして、共有画面で Muse アプリへ渡すところまで。Muse を選ぶ所と送信は本人が行う。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AiDialog(noteTitle: String, pageNo: Int, text: String, url: String, onConvert: () -> Unit, onDismiss: () -> Unit) {
+private fun AiDialog(noteTitle: String, pageNo: Int, text: String, url: String, onConvert: () -> Unit, onDismiss: () -> Unit, onShare: (String) -> Unit) {
     val ctx = LocalContext.current
     if (text.isBlank()) {
         AlertDialog(
@@ -1003,10 +1044,10 @@ private fun AiDialog(noteTitle: String, pageNo: Int, text: String, url: String, 
     var prompt by remember { mutableStateOf(AiHelper.buildPrompt(AiHelper.Kind.SUMMARY, noteTitle, pageNo, text)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("AI に聞く（Claude）") },
+        title = { Text("AI に聞く（Muse）") },
         text = {
             Column {
-                Text("変換した文章から質問文を作ります。下の文は直せます。「コピーして Claude を開く」を押した後、Claude の入力欄に貼り付けて送信してください。",
+                Text("変換した文章から質問文を作ります。下の文は直せます。「コピーして Muse へ渡す」を押すと、文章と質問文をコピーして共有画面が開きます。Muse を選んで送信してください。",
                     fontSize = 13.sp, color = Color(0xFF666666))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     AiHelper.Kind.entries.forEach { k ->
@@ -1023,17 +1064,7 @@ private fun AiDialog(noteTitle: String, pageNo: Int, text: String, url: String, 
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                try {
-                    AiHelper.copyAndOpen(ctx, prompt, url)
-                    toast(ctx, "質問文をコピーしました。Claude の入力欄に貼り付けて送信してください")
-                    onDismiss()
-                } catch (e: ActivityNotFoundException) {
-                    ErrorReporter.report(e, "ブラウザを開けませんでした（質問文はコピー済みです）")
-                } catch (t: Throwable) {
-                    ErrorReporter.report(t, "AI ボタンの処理に失敗しました")
-                }
-            }) { Text("コピーして Claude を開く") }
+            TextButton(onClick = { onShare(prompt) }) { Text("コピーして Muse へ渡す") }
         },
         dismissButton = {
             Row {
