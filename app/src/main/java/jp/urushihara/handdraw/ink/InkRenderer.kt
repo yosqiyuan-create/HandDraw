@@ -106,7 +106,15 @@ object InkRenderer {
             }
             val path = bezierPath(b)
             val f = b.fill
-            if (b.closed && f != null) { bezFill.color = f; c.drawPath(path, bezFill) }
+            val g = b.gradient
+            if (b.closed && g != null) {
+                bezFill.color = 0xFFFFFFFF.toInt()
+                bezFill.shader = if (g.x1 == g.x2 && g.y1 == g.y2) null
+                    else android.graphics.LinearGradient(g.x1, g.y1, g.x2, g.y2, g.c1, g.c2, android.graphics.Shader.TileMode.CLAMP)
+                if (bezFill.shader == null) bezFill.color = g.c1
+                c.drawPath(path, bezFill)
+                bezFill.shader = null
+            } else if (b.closed && f != null) { bezFill.color = f; c.drawPath(path, bezFill) }
             bezStroke.color = b.color; bezStroke.strokeWidth = b.width
             c.drawPath(path, bezStroke)
         }

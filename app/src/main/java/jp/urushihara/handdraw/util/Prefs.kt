@@ -75,6 +75,18 @@ class Prefs(ctx: Context) {
         f.guardHeight = guardHeightPct / 100f
     }
 
+    /** ベジェの塗りの色（最後に選んだ色を覚える） */
+    var bezFill: Int
+        get() = sp.getInt("bez_fill", 0xFF90CAF9.toInt())
+        set(v) = sp.edit().putInt("bez_fill", v).apply()
+    /** グラデーションの始まりと終わりの色 */
+    var gradC1: Int
+        get() = sp.getInt("grad_c1", 0xFFFFEB3B.toInt())
+        set(v) = sp.edit().putInt("grad_c1", v).apply()
+    var gradC2: Int
+        get() = sp.getInt("grad_c2", 0xFFE53935.toInt())
+        set(v) = sp.edit().putInt("grad_c2", v).apply()
+
     fun penColor(pen: String, def: Int): Int = sp.getInt("color_$pen", def)
     fun setPenColor(pen: String, c: Int) = sp.edit().putInt("color_$pen", c).apply()
     fun penLevel(pen: String): Int = sp.getInt("level_$pen", 1)

@@ -784,7 +784,7 @@ class InkCanvasView(context: Context) : View(context) {
     /** 選んでいる曲線（色・塗り・消すの対象） */
     private var selectedBezId: String? = null
     private var eraseBezSnapshot: List<BezierPath>? = null
-    private enum class BzDrag { NONE, NEW_HANDLE, NODE, HANDLE_OUT, HANDLE_IN, TAP_LAST, TAP_FIRST }
+    private enum class BzDrag { NONE, NEW_HANDLE, NODE, HANDLE_OUT, HANDLE_IN, TAP_LAST, TAP_FIRST, GRAD_START, GRAD_END, PATH }
     private var bzDrag = BzDrag.NONE
     private var bzPathId: String? = null
     private var bzIndex = -1
@@ -823,29 +823,42 @@ class InkCanvasView(context: Context) : View(context) {
         bzStartX = x; bzStartY = y
         bzDrag = BzDrag.NONE
         val r = nodeRadius()
-        val order = beziers.sortedByDescending { (if (it.id == activeBezId) 2 else 0) + (if (it.id == selectedBezId) 1 else 0) }
-        loop@ for (b in order) {
-            val showHandles = b.id == activeBezId || b.id == selectedBezId
+        // 一番近い物を掴む（点・取っ手・グラデーションの印）。見た目は小さく、掴む判定は広い
+        var best = r
+        fun take(d: Float, kind: BzDrag, id: String, i: Int) {
+            if (d <= best) { best = d; bzDrag = kind; bzPathId = id; bzIndex = i }
+        }
+        for (b in beziers) {
+            // 伸ばしている途中はその曲線だけ、そうでなければ選んでいる曲線だけ（見えている点だけを掴む）
+            if (b.id != (activeBezId ?: selectedBezId)) continue
+            val showHandles = true
+            if (b.id == selectedBezId && b.closed) b.gradient?.let { g ->
+                take(hypot(g.x1 - x, g.y1 - y), BzDrag.GRAD_START, b.id, -1)
+                take(hypot(g.x2 - x, g.y2 - y), BzDrag.GRAD_END, b.id, -1)
+            }
             for ((i, nd) in b.nodes.withIndex()) {
                 if (showHandles && nd.hasHandle) {
-                    if (hypot(nd.hx - x, nd.hy - y) <= r) { bzDrag = BzDrag.HANDLE_OUT; bzPathId = b.id; bzIndex = i; break@loop }
-                    if (hypot(nd.inX - x, nd.inY - y) <= r) { bzDrag = BzDrag.HANDLE_IN; bzPathId = b.id; bzIndex = i; break@loop }
+                    take(hypot(nd.hx - x, nd.hy - y) * 1.05f, BzDrag.HANDLE_OUT, b.id, i)
+                    take(hypot(nd.inX - x, nd.inY - y) * 1.05f, BzDrag.HANDLE_IN, b.id, i)
                 }
-                if (hypot(nd.x - x, nd.y - y) <= r) {
-                    bzPathId = b.id; bzIndex = i
-                    bzDrag = when {
-                        b.id == activeBezId && i == b.nodes.size - 1 -> BzDrag.TAP_LAST
-                        b.id == activeBezId && i == 0 && b.nodes.size >= 2 && !b.closed -> BzDrag.TAP_FIRST
-                        else -> BzDrag.NODE
-                    }
-                    break@loop
+                val kind = when {
+                    b.id == activeBezId && i == b.nodes.size - 1 -> BzDrag.TAP_LAST
+                    b.id == activeBezId && i == 0 && b.nodes.size >= 2 && !b.closed -> BzDrag.TAP_FIRST
+                    else -> BzDrag.NODE
                 }
+                take(hypot(nd.x - x, nd.y - y), kind, b.id, i)
             }
+        }
+        // 伸ばしている途中でなければ、曲線の線そのものを押すと選べて、引っ張ると形ごと動く
+        if (bzDrag == BzDrag.NONE && activeBezId == null) {
+            val lr = 12f * resources.displayMetrics.density / currentScale()
+            val hit = beziers.lastOrNull { it.hits(x, y, lr) }
+            if (hit != null) { bzDrag = BzDrag.PATH; bzPathId = hit.id; bzIndex = -1 }
         }
         if (bzDrag != BzDrag.NONE) {
             selectedBezId = bzPathId
-            selectedNodeIdx = bzIndex
-            loupeOn = true; loupeX = x; loupeY = y
+            if (bzIndex >= 0 || bzDrag == BzDrag.PATH) selectedNodeIdx = bzIndex
+            loupeOn = bzDrag != BzDrag.PATH; loupeX = x; loupeY = y
             listener?.onBezierSelected()
             invalidate()
             return
@@ -879,6 +892,10 @@ class InkCanvasView(context: Context) : View(context) {
         when (bzDrag) {
             BzDrag.NEW_HANDLE, BzDrag.HANDLE_OUT -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.copy(hx = x, hy = y) else n }) }
             BzDrag.HANDLE_IN -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.copy(hx = 2 * n.x - x, hy = 2 * n.y - y) else n }) }
+            BzDrag.GRAD_START -> bzReplace(id) { b -> b.copy(gradient = b.gradient?.copy(x1 = x, y1 = y)) }
+            BzDrag.GRAD_END -> bzReplace(id) { b -> b.copy(gradient = b.gradient?.copy(x2 = x, y2 = y)) }
+            BzDrag.PATH -> { val b0 = bzBefore?.beziers?.firstOrNull { it.id == id } ?: return
+                bzSet(beziers.map { if (it.id == id) b0.translate(x - bzStartX, y - bzStartY) else it }) }
             BzDrag.NODE, BzDrag.TAP_LAST, BzDrag.TAP_FIRST -> bzReplace(id) { b -> b.copy(nodes = b.nodes.mapIndexed { k, n -> if (k == i) n.moveTo(x, y) else n }) }
             BzDrag.NONE -> Unit
         }
@@ -934,7 +951,18 @@ class InkCanvasView(context: Context) : View(context) {
     fun setBezierFill(c: Int?): Boolean {
         val b = selectedBezier ?: return false
         if (!b.closed) return false
-        bzCommand { bzReplace(b.id) { it.copy(fill = c) } }
+        bzCommand { bzReplace(b.id) { it.copy(fill = c, gradient = null) } }
+        return true
+    }
+
+    /** 選んでいる閉じた形をグラデーション塗りにする。dir 0=横 1=縦 2=斜め、null なら今の向きのまま色だけ変える */
+    fun setBezierGradient(c1: Int, c2: Int, dir: Int? = null): Boolean {
+        val b = selectedBezier ?: return false
+        if (!b.closed) return false
+        val old = b.gradient
+        val g = if (old != null && dir == null) old.copy(c1 = c1, c2 = c2) else b.defaultGradient(c1, c2, dir ?: 0) ?: return false
+        bzCommand { bzReplace(b.id) { it.copy(gradient = g) } }
+        invalidate()
         return true
     }
 
@@ -974,33 +1002,55 @@ class InkCanvasView(context: Context) : View(context) {
     private val bzLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF1A73E8.toInt() }
     private val bzNodeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
+    private val bzNodeLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /**
+     * 点（四角）と取っ手（丸）。Illustrator と同じぐらい小さく描く（線や絵を隠さない）。
+     * 掴む判定は nodeRadius() で、見た目よりずっと広い。
+     */
     private fun drawBezierHandles(canvas: Canvas) {
         if (beziers.isEmpty()) return
         canvas.save(); canvas.concat(viewMatrix)
-        val s = currentScale()
-        val nr = 9f * resources.displayMetrics.density / s
-        val hr = 8f * resources.displayMetrics.density / s
-        bzLine.strokeWidth = 1.5f * resources.displayMetrics.density / s
+        val d = resources.displayMetrics.density / currentScale()
+        val nr = 3f * d          // 四角の半分（6dp 角）
+        val hr = 2.5f * d        // 取っ手の丸の半径（5dp）
+        bzLine.strokeWidth = 1f * d
+        bzNodeLine.strokeWidth = 1f * d
+        val blue = 0xFF1A73E8.toInt()
         for (b in beziers) {
             val showHandles = b.id == activeBezId || b.id == selectedBezId
+            if (b.id == selectedBezId && b.closed) b.gradient?.let { g ->
+                // グラデーションの向き：始まり（丸）から終わり（四角）への線
+                bzLine.color = 0xFF333333.toInt()
+                canvas.drawLine(g.x1, g.y1, g.x2, g.y2, bzLine)
+                bzNodeFill.color = g.c1; canvas.drawCircle(g.x1, g.y1, 5f * d, bzNodeFill)
+                bzNodeLine.color = 0xFFFFFFFF.toInt(); canvas.drawCircle(g.x1, g.y1, 5f * d, bzNodeLine)
+                bzNodeLine.color = 0xFF333333.toInt(); canvas.drawCircle(g.x1, g.y1, 6f * d, bzNodeLine)
+                bzNodeFill.color = g.c2; canvas.drawRect(g.x2 - 4.5f * d, g.y2 - 4.5f * d, g.x2 + 4.5f * d, g.y2 + 4.5f * d, bzNodeFill)
+                bzNodeLine.color = 0xFFFFFFFF.toInt(); canvas.drawRect(g.x2 - 4.5f * d, g.y2 - 4.5f * d, g.x2 + 4.5f * d, g.y2 + 4.5f * d, bzNodeLine)
+                bzNodeLine.color = 0xFF333333.toInt(); canvas.drawRect(g.x2 - 5.5f * d, g.y2 - 5.5f * d, g.x2 + 5.5f * d, g.y2 + 5.5f * d, bzNodeLine)
+                bzLine.color = blue
+            }
             for ((i, n) in b.nodes.withIndex()) {
                 if (showHandles && n.hasHandle) {
                     canvas.drawLine(n.inX, n.inY, n.hx, n.hy, bzLine)
-                    bzNodeFill.color = 0xFF1A73E8.toInt()
+                    bzNodeFill.color = blue
                     canvas.drawCircle(n.hx, n.hy, hr, bzNodeFill)
                     canvas.drawCircle(n.inX, n.inY, hr, bzNodeFill)
                 }
+                if (!showHandles && b.id != selectedBezId) continue  // 選んでいない曲線は点を出さない（絵を隠さない）
                 val last = b.id == activeBezId && i == b.nodes.size - 1
                 val first = b.id == activeBezId && i == 0 && b.nodes.size >= 2 && !b.closed
                 val sel = b.id == selectedBezId && i == selectedNodeIdx
                 bzNodeFill.color = when {
                     last -> 0xFFE53935.toInt()      // 赤：最後の点（もう一度押すと終わる）
                     first -> 0xFF43A047.toInt()     // 緑：最初の点（押すと閉じる）
-                    sel -> 0xFFFFB300.toInt()       // 黄：選んでいる点
-                    else -> 0xFFFFFFFF.toInt()
+                    sel -> blue                     // 塗りつぶし：選んでいる点（Illustrator と同じ）
+                    else -> 0xFFFFFFFF.toInt()      // 白抜き：選んでいない点
                 }
                 canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzNodeFill)
-                canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzLine)
+                bzNodeLine.color = if (last || first) 0xFFFFFFFF.toInt() else blue
+                canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzNodeLine)
             }
         }
         canvas.restore()

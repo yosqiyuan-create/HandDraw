@@ -126,4 +126,30 @@ class ShapeTest {
         val old = """{"notes":[{"id":"x","title":"t","pages":[{"strokes":[]}]}]}"""
         assertEquals(0, json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0].beziers.size)
     }
+
+    @Test fun bezierGradientSaveAndMove() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val base = jp.urushihara.handdraw.model.BezierPath(
+            nodes = listOf(
+                jp.urushihara.handdraw.model.BezierNode(100f, 100f),
+                jp.urushihara.handdraw.model.BezierNode(300f, 100f),
+                jp.urushihara.handdraw.model.BezierNode(300f, 300f),
+            ), width = 0f, closed = true,
+        )
+        val g = base.defaultGradient(1, 2, 2)!!
+        // 斜め：左上から右下へ
+        assertEquals(100f, g.x1); assertEquals(100f, g.y1); assertEquals(300f, g.x2); assertEquals(300f, g.y2)
+        val bz = base.copy(gradient = g.copy(x2 = 250f, y2 = 120f))
+        val n = Note(title = "グラデ", pages = listOf(Page(beziers = listOf(bz))))
+        val back = json.decodeFromString(ExportFile.serializer(), json.encodeToString(ExportFile.serializer(), ExportFile(notes = listOf(n))))
+        assertEquals(bz, back.notes[0].pages[0].beziers[0])
+        // 形ごと動かすと、点もグラデーションの印も一緒に動く
+        val m = bz.translate(10f, 20f)
+        assertEquals(110f, m.nodes[0].x); assertEquals(120f, m.nodes[0].y)
+        assertEquals(260f, m.gradient!!.x2); assertEquals(140f, m.gradient!!.y2)
+        // 前の版の曲線（gradient が無い）も読める
+        val old = """{"notes":[{"id":"x","title":"t","pages":[{"beziers":[{"nodes":[{"x":1,"y":2}],"closed":true,"fill":5}]}]}]}"""
+        val ob = json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0].beziers[0]
+        assertEquals(null, ob.gradient); assertEquals(5, ob.fill)
+    }
 }
