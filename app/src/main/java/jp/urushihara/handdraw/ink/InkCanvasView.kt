@@ -167,9 +167,12 @@ class InkCanvasView(context: Context) : View(context) {
 
     fun resetView() {
         if (width == 0 || height == 0) return
-        baseScale = min(width / PAGE_W, height / PAGE_H) * 0.97f
+        // 紙を画面いっぱいに（余白は最小）。縦長の画面で上下に余りが出る時は、余りを上にまとめる
+        // （上の余りに隅のボタンが乗るので、紙に重なりにくい）
+        baseScale = min(width / PAGE_W, height / PAGE_H) * 0.995f
         viewMatrix.setScale(baseScale, baseScale)
-        viewMatrix.postTranslate((width - PAGE_W * baseScale) / 2f, (height - PAGE_H * baseScale) / 2f)
+        val spareY = height - PAGE_H * baseScale
+        viewMatrix.postTranslate((width - PAGE_W * baseScale) / 2f, (spareY - 3f).coerceAtLeast(0f))
         viewMatrix.invert(inverse)
         invalidateCache()
     }
@@ -353,8 +356,19 @@ class InkCanvasView(context: Context) : View(context) {
         return hypot(e.getX(a) - drawStartX, e.getY(a) - drawStartY) < mmToPx(2f)
     }
 
+    private var lastDrawEnd = 0L
+
+    /**
+     * 線を書いている途中（と書き終えた直後 0.3 秒）は true。
+     * この間に画面のボタンに触れても、押した事にしない。手を置いているだけの時は false。
+     */
+    val isWriting: Boolean
+        get() = mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO ||
+            android.os.SystemClock.uptimeMillis() - lastDrawEnd < 300
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO) lastDrawEnd = android.os.SystemClock.uptimeMillis()
         if (tool == Tool.IMAGE) { imageTouch(e); return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

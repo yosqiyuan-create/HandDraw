@@ -33,7 +33,7 @@ import java.io.File
 
 private sealed interface Screen {
     data object List : Screen
-    data object Settings : Screen
+    data class Settings(val noteId: String? = null, val page: Int = 0) : Screen
     data class Editor(val noteId: String, val page: Int) : Screen
     data class Pages(val noteId: String, val fromEditorPage: Int?) : Screen
 }
@@ -77,6 +77,7 @@ private fun App() {
         val s = screen
         screen = when (s) {
             is Screen.Pages -> if (s.fromEditorPage != null) Screen.Editor(s.noteId, s.fromEditorPage) else Screen.List
+            is Screen.Settings -> if (s.noteId != null) Screen.Editor(s.noteId, s.page) else Screen.List
             else -> Screen.List
         }
     }
@@ -86,9 +87,11 @@ private fun App() {
             defaultPaper = runCatching { PaperType.valueOf(prefs.defaultPaper) }.getOrDefault(PaperType.RULED),
             onOpen = { n, p -> screen = Screen.Editor(n.id, p) },
             onPages = { n -> screen = Screen.Pages(n.id, null) },
-            onSettings = { screen = Screen.Settings },
+            onSettings = { screen = Screen.Settings() },
         )
-        Screen.Settings -> SettingsScreen(prefs, onBack = { screen = Screen.List })
+        is Screen.Settings -> SettingsScreen(prefs, onBack = {
+            screen = if (s.noteId != null && NoteRepository.get(s.noteId) != null) Screen.Editor(s.noteId, s.page) else Screen.List
+        })
         is Screen.Editor -> {
             val note = NoteRepository.get(s.noteId)
             if (note == null) { screen = Screen.List; return }
@@ -97,6 +100,7 @@ private fun App() {
                     note = note, startPage = s.page, prefs = prefs,
                     onBack = { screen = Screen.List },
                     onPages = { i -> screen = Screen.Pages(note.id, i) },
+                    onAppSettings = { i -> screen = Screen.Settings(note.id, i) },
                 )
             }
         }

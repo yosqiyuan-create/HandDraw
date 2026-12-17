@@ -20,9 +20,9 @@ class LogicTest {
     private fun stroke(x0: Float, y0: Float, x1: Float, y1: Float) =
         Stroke(PenType.FINE, 0, 2f, 0L, floatArrayOf(x0, x1), floatArrayOf(y0, y1), intArrayOf(0, 10))
 
-    @Test fun versionIs105() {
-        assertEquals("1.0.5", BuildConfig.VERSION_NAME)
-        assertEquals(6, BuildConfig.VERSION_CODE)
+    @Test fun versionIs106() {
+        assertEquals("1.0.6", BuildConfig.VERSION_NAME)
+        assertEquals(7, BuildConfig.VERSION_CODE)
     }
 
     @Test fun palmSize() {

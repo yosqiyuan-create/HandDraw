@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +28,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -64,6 +68,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import jp.urushihara.handdraw.BuildConfig
 import jp.urushihara.handdraw.data.ImageStore
 import jp.urushihara.handdraw.data.NoteRepository
 import jp.urushihara.handdraw.ink.InkCanvasView
@@ -93,8 +98,9 @@ import kotlinx.coroutines.withContext
 private fun defaultColor(p: PenType): Int = if (p == PenType.HIGHLIGHTER) HIGHLIGHT_COLORS[0] else INK_COLORS[0]
 
 /**
- * 書く画面。
- * ボタンは横スクロールの先に隠れないよう、画面の幅に合わせて折り返して並べる（8インチの縦向きでも全部見える）。
+ * 書く画面（v1.0.6）。
+ * 紙だけを画面いっぱいに広げ、隅に小さなボタンを5つだけ置く（設定・消しゴム・色・戻す・文章にする）。
+ * それ以外はすべて「設定」パネルの中。パネルは紙の上に重ねて出すので、開いても紙と線は消えない。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,6 +110,7 @@ fun EditorScreen(
     prefs: Prefs,
     onBack: () -> Unit,
     onPages: (Int) -> Unit,
+    onAppSettings: (Int) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,11 +124,11 @@ fun EditorScreen(
     var paper by remember(page.id) { mutableStateOf(page.paper) }
     var bg by remember(page.id) { mutableIntStateOf(page.bgColor) }
     var pageText by remember(page.id) { mutableStateOf(page.text) }
-    var showText by remember { mutableStateOf(page.text.isNotBlank()) }
+    var showText by remember { mutableStateOf(false) }
     var imageCount by remember(page.id) { mutableIntStateOf(page.images.size) }
 
     var eraser by remember { mutableStateOf(false) }
-    var shapeMode by remember { mutableStateOf(false) }
+    var shapeMode by remember { mutableStateOf(prefs.shapeFix) }
     var pen by remember { mutableStateOf(runCatching { PenType.valueOf(prefs.lastPen) }.getOrDefault(PenType.FINE)) }
     var styleTick by remember { mutableIntStateOf(0) }
     val color = remember(pen, styleTick) { prefs.penColor(pen.name, defaultColor(pen)) }
@@ -130,6 +137,7 @@ fun EditorScreen(
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
 
+    var panel by remember { mutableStateOf(false) } // 設定パネル
     var busy by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Pair<List<LineResult>, String>?>(null) }
     var rangeMode by remember { mutableStateOf(false) }
@@ -137,9 +145,6 @@ fun EditorScreen(
     var imageMode by remember { mutableStateOf(false) }
     var selectedImage by remember { mutableStateOf<String?>(null) }
 
-    var pdfMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
-    var paperMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmImageDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -181,7 +186,7 @@ fun EditorScreen(
         view.clearSelection()
     }
 
-    /** 「文章にする」：範囲を囲んでいればその範囲、そうでなければページ全体 */
+    /** 「文章にする」：範囲モードの時は囲んだ範囲、それ以外はページ全体 */
     fun convertPressed() {
         if (rangeMode) {
             val sel = view.selectedStrokes
@@ -268,6 +273,10 @@ fun EditorScreen(
         styleTick++
     }
 
+    fun choosePen(p: PenType) {
+        eraser = false; pen = p; prefs.lastPen = p.name
+    }
+
     // ---------- 写真を選ぶ → アプリの中へコピーして貼る ----------
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -326,139 +335,129 @@ fun EditorScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // ---------- 上の帯：文章にする・範囲・ページ・写真・PDF・AI（折り返して全部見せる） ----------
-        FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "ノート一覧へ") }
-            Button(
-                onClick = { convertPressed() },
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            ) { Text(if (rangeMode) "範囲を文章にする" else "文章にする", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-            ModeButton("範囲", selected = rangeMode) {
-                if (rangeMode) endRange() else { imageMode = false; rangeMode = true; rangeCount = 0; view.clearSelection() }
-            }
-            ModeButton(if (showText) "文章を隠す" else "文章を見る", selected = showText) { showText = !showText }
-            Text(
-                note.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 200.dp).clickable { renaming = true }.padding(horizontal = 6.dp, vertical = 10.dp),
-            )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fullH = maxHeight
+
+        // ---------- 紙（画面いっぱい） ----------
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+
+        // ---------- 左上の隅：←（保存して一覧へ）・ページ番号・アプリ名と版 ----------
+        Column(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BarButton("◀", enabled = safeIndex > 0) { goTo(safeIndex - 1) }
-                Text("${safeIndex + 1} / $pageCount", fontSize = 15.sp, modifier = Modifier.clickable { onPages(safeIndex) }.padding(horizontal = 4.dp))
-                BarButton("▶", enabled = safeIndex < pageCount - 1) { goTo(safeIndex + 1) }
+                CornerButton("←", blocked = { view.isWriting }) { NoteRepository.flush(); onBack() }
+                Text(
+                    "${safeIndex + 1} / $pageCount", fontSize = 15.sp, color = Ink,
+                    modifier = Modifier.padding(start = 8.dp)
+                        .background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
-            BarButton("＋ページ") { addPage() }
-            BarButton("ページ一覧") { onPages(safeIndex) }
-            BarButton("↶ 戻す", enabled = canUndo) { view.undo() }
-            BarButton("↷ 進む", enabled = canRedo) { view.redo() }
-            BarButton("写真") {
-                try { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                catch (t: Throwable) { ErrorReporter.report(t, "写真を選ぶ画面を開けませんでした") }
-            }
-            if (imageCount > 0) BarButton("写真を動かす", selected = imageMode) {
-                if (imageMode) { imageMode = false; view.selectedImageId = null; selectedImage = null }
-                else { endRange(); imageMode = true }
-            }
-            Box {
-                BarButton("PDF ▾") { pdfMenu = true }
-                DropdownMenu(expanded = pdfMenu, onDismissRequest = { pdfMenu = false }) {
-                    DropdownMenuItem(text = { Text("このページを PDF で保存") }, onClick = {
-                        pdfMenu = false
-                        savePdf(listOf(page), Exporter.safeName(note.title) + "_p${safeIndex + 1}")
-                    })
-                    DropdownMenuItem(text = { Text("ノート全体を PDF で保存") }, onClick = {
-                        pdfMenu = false
-                        savePdf(note.pages, Exporter.safeName(note.title))
-                    })
+            Text(
+                "HandDraw by Urushihara v${BuildConfig.VERSION_NAME}",
+                fontSize = 11.sp, color = Color(0xFF777777), modifier = Modifier.padding(top = 2.dp, start = 2.dp),
+            )
+        }
+
+        // ---------- 右上の隅：ボタン5つ ----------
+        Column(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp), horizontalAlignment = Alignment.End) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                val w = { view.isWriting }
+                CornerButton("設定", selected = panel, blocked = w) { panel = !panel }
+                CornerButton("消しゴム", selected = eraser, blocked = w) {
+                    if (eraser) eraser = false else { eraser = true; endRange(); imageMode = false }
                 }
+                CornerButton("色", selected = false, dot = color, blocked = w) { colorPicker = true }
+                CornerButton("↶ 戻す", enabled = canUndo, blocked = w) { view.undo() }
+                CornerButton(if (rangeMode) "範囲を文章にする" else "文章にする", selected = false, strong = true, blocked = w) { showText = false; convertPressed() }
             }
-            BarButton("AI") { aiDialog = true }
-            Box {
-                BarButton("その他 ▾") { moreMenu = true }
-                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                    DropdownMenuItem(text = { Text("このページを画像（PNG）で共有") }, onClick = {
-                        moreMenu = false
-                        try { Exporter.shareFile(ctx, Exporter.pagePng(ctx, note, safeIndex), "image/png", "${note.title} p.${safeIndex + 1}") }
-                        catch (t: Throwable) { ErrorReporter.report(t, "PNG の書き出しに失敗しました") }
-                    })
-                    DropdownMenuItem(text = { Text("変換した文章をコピー") }, onClick = {
-                        moreMenu = false
-                        if (pageText.isBlank()) toast(ctx, "まだ文章にしていません") else { copyToClipboard(ctx, note.title, pageText); toast(ctx, "コピーしました") }
-                    })
-                    DropdownMenuItem(text = { Text("変換した文章を共有") }, onClick = {
-                        moreMenu = false
-                        if (pageText.isBlank()) toast(ctx, "まだ文章にしていません") else Exporter.shareText(ctx, pageText, note.title)
-                    })
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("ノートの名前を変える") }, onClick = { moreMenu = false; renaming = true })
-                    DropdownMenuItem(text = { Text("このページを削除", color = Color(0xFFC62828)) }, onClick = { moreMenu = false; confirmDelete = true })
+            // 範囲・写真の時だけ、ボタンの下に小さな案内を出す（紙は小さくしない）
+            if (rangeMode) {
+                Hint(
+                    if (rangeCount > 0) "囲んだ字を選びました。「範囲を文章にする」を押してください。"
+                    else "変換したい字を指でぐるっと囲んでください。",
+                ) { TextButton(onClick = { endRange() }) { Text("範囲をやめる") } }
+            }
+            if (imageMode) {
+                Hint(
+                    if (selectedImage == null) "動かしたい写真をタッチしてください。"
+                    else "写真をなぞって移動、右下の青い丸で大きさを変えます。",
+                ) {
+                    if (selectedImage != null) TextButton(onClick = { confirmImageDelete = true }) { Text("外す", color = Color(0xFFC62828)) }
+                    TextButton(onClick = { imageMode = false; view.selectedImageId = null; selectedImage = null }) { Text("完了") }
                 }
             }
         }
-        HorizontalDivider(color = Line)
 
-        // ---------- 下の帯：ペン・図形・色・太さ・用紙（折り返して全部見せる） ----------
-        FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            PenType.entries.forEach { p ->
-                ToolChip(p.label, selected = !eraser && pen == p) {
-                    eraser = false; pen = p; prefs.lastPen = p.name
-                }
+        // ---------- 変換した文章（紙の上に重ねて出す。閉じれば紙に戻る） ----------
+        if (showText && !panel) {
+            Box(
+                Modifier.align(Alignment.TopCenter).padding(top = 64.dp, start = 12.dp, end = 12.dp)
+                    .fillMaxWidth().height(fullH * 0.45f)
+                    .border(2.dp, Accent, RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF6F6F3), RoundedCornerShape(12.dp))
+            ) {
+                TextPanel(
+                    text = pageText,
+                    onChange = { setText(it) },
+                    onCopy = { if (pageText.isNotBlank()) { copyToClipboard(ctx, note.title, pageText); toast(ctx, "コピーしました") } },
+                    onShare = { if (pageText.isNotBlank()) Exporter.shareText(ctx, pageText, note.title) },
+                    onClose = { showText = false },
+                )
             }
-            ToolChip("消しゴム", selected = eraser) { eraser = true }
-            ToolChip(if (shapeMode) "図形：直す" else "図形：そのまま", selected = shapeMode) {
-                shapeMode = !shapeMode
-                toast(ctx, if (shapeMode) "丸・四角・直線・矢印を描くと、綺麗な形に直します（「戻す」で元の線に戻せます）" else "図形を直さずに、描いたままにします")
-            }
-            if (!eraser) {
-                val palette = (if (pen == PenType.HIGHLIGHTER) HIGHLIGHT_COLORS else INK_COLORS)
-                val shown = (palette + recent + listOf(color)).distinct()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    shown.forEach { c ->
-                        Box(
-                            Modifier.size(32.dp).padding(2.dp)
-                                .background(Color(c), CircleShape)
-                                .border(if (c == color) 3.dp else 1.dp, if (c == color) Accent else Color(0xFF999999), CircleShape)
-                                .clickable { pickColor(c) }
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    ToolChip("色", selected = false) { colorPicker = true }
+        }
+
+        // ---------- 設定パネル（紙の下半分に重ねる。閉じれば紙と線はそのまま） ----------
+        if (panel) {
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(fullH * 0.56f)
+                    .background(Color(0xFFFAFAF8))
+                    .border(1.dp, Color(0xFFCCCCCC))
+            ) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("設定", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("${note.title}　${safeIndex + 1} / $pageCount ページ", fontSize = 13.sp, color = Color(0xFF666666),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp))
+                    TextButton(onClick = { panel = false }) { Text("閉じる ✕", fontSize = 16.sp) }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    (0..3).forEach { lv ->
-                        val dot = (6 + lv * 5).dp
-                        Box(
-                            Modifier.size(34.dp)
-                                .border(if (lv == level) 2.dp else 0.dp, if (lv == level) Accent else Color.Transparent, RoundedCornerShape(8.dp))
-                                .clickable { prefs.setPenLevel(pen.name, lv); styleTick++ },
-                            contentAlignment = Alignment.Center,
-                        ) { Box(Modifier.size(dot).background(Color(0xFF333333), CircleShape)) }
+                HorizontalDivider(color = Line)
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Section("ペン") {
+                        PenType.entries.forEach { p -> ToolChip(p.label, selected = !eraser && pen == p) { choosePen(p) } }
+                        ToolChip("消しゴム", selected = eraser) { eraser = !eraser }
                     }
-                }
-            }
-            Box {
-                ToolChip("用紙：${paper.label} ▾", selected = false) { paperMenu = true }
-                DropdownMenu(expanded = paperMenu, onDismissRequest = { paperMenu = false }) {
-                    PaperType.entries.forEach { t ->
-                        DropdownMenuItem(text = { Text((if (t == paper) "● " else "　") + t.label) }, onClick = {
-                            page.paper = t; paper = t
-                            NoteRepository.touch(note, page); view.refreshPaper()
-                        })
+                    Section("太さ") {
+                        (0..3).forEach { lv ->
+                            val dot = (6 + lv * 5).dp
+                            Box(
+                                Modifier.size(44.dp)
+                                    .border(if (lv == level) 2.dp else 1.dp, if (lv == level) Accent else Color(0xFFCCCCCC), RoundedCornerShape(8.dp))
+                                    .clickable { prefs.setPenLevel(pen.name, lv); styleTick++ },
+                                contentAlignment = Alignment.Center,
+                            ) { Box(Modifier.size(dot).background(Color(0xFF333333), CircleShape)) }
+                        }
                     }
-                    HorizontalDivider()
-                    Text("背景色", fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Section("色") {
+                        val palette = (if (pen == PenType.HIGHLIGHTER) HIGHLIGHT_COLORS else INK_COLORS)
+                        (palette + recent + listOf(color)).distinct().forEach { c ->
+                            Box(
+                                Modifier.size(40.dp).padding(3.dp)
+                                    .background(Color(c), CircleShape)
+                                    .border(if (c == color) 3.dp else 1.dp, if (c == color) Accent else Color(0xFF999999), CircleShape)
+                                    .clickable { pickColor(c) }
+                            )
+                        }
+                        ToolChip("カラーホイール", selected = false) { colorPicker = true }
+                    }
+                    Section("用紙") {
+                        PaperType.entries.forEach { t ->
+                            ToolChip(t.label, selected = t == paper) {
+                                page.paper = t; paper = t
+                                NoteRepository.touch(note, page); view.refreshPaper()
+                            }
+                        }
                         PAPER_COLORS.forEach { c ->
                             Box(
-                                Modifier.size(34.dp).padding(3.dp)
+                                Modifier.size(40.dp).padding(3.dp)
                                     .background(Color(c), RoundedCornerShape(6.dp))
                                     .border(if (c == bg) 3.dp else 1.dp, if (c == bg) Accent else Color(0xFF999999), RoundedCornerShape(6.dp))
                                     .clickable {
@@ -468,57 +467,69 @@ fun EditorScreen(
                             )
                         }
                     }
+                    Section("図形") {
+                        ToolChip("綺麗に直す", selected = shapeMode) { shapeMode = true; prefs.shapeFix = true }
+                        ToolChip("描いたまま", selected = !shapeMode) { shapeMode = false; prefs.shapeFix = false }
+                    }
+                    Section("ページ") {
+                        ToolChip("前のページ", selected = false, enabled = safeIndex > 0) { goTo(safeIndex - 1) }
+                        Text("${safeIndex + 1} / $pageCount", fontSize = 16.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
+                        ToolChip("次のページ", selected = false, enabled = safeIndex < pageCount - 1) { goTo(safeIndex + 1) }
+                        ToolChip("＋ページ", selected = false) { addPage() }
+                        ToolChip("ページ一覧", selected = false) { onPages(safeIndex) }
+                        ToolChip("↶ 戻す", selected = false, enabled = canUndo) { view.undo() }
+                        ToolChip("↷ 進む", selected = false, enabled = canRedo) { view.redo() }
+                    }
+                    Section("文章") {
+                        ToolChip("範囲を選んで文章にする", selected = rangeMode) {
+                            if (rangeMode) endRange() else {
+                                imageMode = false; eraser = false; rangeMode = true; rangeCount = 0; view.clearSelection()
+                                panel = false
+                                toast(ctx, "変換したい字を囲んでから、右上の「範囲を文章にする」を押してください")
+                            }
+                        }
+                        ToolChip(if (showText) "文章を隠す" else "文章を見る", selected = showText) { showText = !showText; if (showText) panel = false }
+                        ToolChip("文章をコピー", selected = false) {
+                            if (pageText.isBlank()) toast(ctx, "まだ文章にしていません") else { copyToClipboard(ctx, note.title, pageText); toast(ctx, "コピーしました") }
+                        }
+                        ToolChip("文章を共有", selected = false) {
+                            if (pageText.isBlank()) toast(ctx, "まだ文章にしていません") else Exporter.shareText(ctx, pageText, note.title)
+                        }
+                    }
+                    Section("写真") {
+                        ToolChip("写真を貼る", selected = false) {
+                            panel = false
+                            try { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                            catch (t: Throwable) { ErrorReporter.report(t, "写真を選ぶ画面を開けませんでした") }
+                        }
+                        if (imageCount > 0) ToolChip("写真を動かす・外す", selected = imageMode) {
+                            if (imageMode) { imageMode = false; view.selectedImageId = null; selectedImage = null }
+                            else { endRange(); eraser = false; imageMode = true; panel = false }
+                        }
+                    }
+                    Section("PDF・書き出し") {
+                        ToolChip("このページを PDF で保存", selected = false) {
+                            savePdf(listOf(page), Exporter.safeName(note.title) + "_p${safeIndex + 1}")
+                        }
+                        ToolChip("ノート全体を PDF で保存", selected = false) {
+                            savePdf(note.pages, Exporter.safeName(note.title))
+                        }
+                        ToolChip("このページを画像で共有", selected = false) {
+                            try { Exporter.shareFile(ctx, Exporter.pagePng(ctx, note, safeIndex), "image/png", "${note.title} p.${safeIndex + 1}") }
+                            catch (t: Throwable) { ErrorReporter.report(t, "PNG の書き出しに失敗しました") }
+                        }
+                    }
+                    Section("AI") {
+                        ToolChip("AI に聞く（Claude）", selected = false) { aiDialog = true }
+                    }
+                    Section("その他") {
+                        ToolChip("ノートの名前を変える", selected = false) { renaming = true }
+                        ToolChip("このページを削除", selected = false) { confirmDelete = true }
+                        ToolChip("アプリの設定（手のひら・指・更新）", selected = false) { NoteRepository.flush(); onAppSettings(safeIndex) }
+                        ToolChip("ノート一覧へ", selected = false) { NoteRepository.flush(); onBack() }
+                    }
+                    Spacer(Modifier.height(20.dp))
                 }
-            }
-        }
-        HorizontalDivider(color = Line)
-
-        if (rangeMode) {
-            Banner(
-                if (rangeCount > 0) "囲んだ字を選びました。上の「範囲を文章にする」を押してください。囲み直すこともできます。"
-                else "変換したい字を指（ペン）でぐるっと囲んでください。絵は囲まなければ変換されません。",
-            ) { TextButton(onClick = { endRange() }) { Text("範囲をやめる") } }
-        }
-        if (imageMode) {
-            Banner(
-                if (selectedImage == null) "動かしたい写真をタッチしてください。"
-                else "写真をなぞって動かせます。右下の青い丸をなぞると大きさが変わります。終わったら「完了」を押すと、写真の上に字を書けます。",
-            ) {
-                if (selectedImage != null) TextButton(onClick = { confirmImageDelete = true }) { Text("写真を外す", color = Color(0xFFC62828)) }
-                TextButton(onClick = { imageMode = false; view.selectedImageId = null; selectedImage = null }) { Text("完了") }
-            }
-        }
-
-        // ---------- キャンバスと文章（見比べ表示） ----------
-        Layout(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            content = {
-                AndroidView(factory = { view })
-                if (showText) {
-                    TextPanel(
-                        text = pageText,
-                        onChange = { setText(it) },
-                        onCopy = { if (pageText.isNotBlank()) { copyToClipboard(ctx, note.title, pageText); toast(ctx, "コピーしました") } },
-                        onShare = { if (pageText.isNotBlank()) Exporter.shareText(ctx, pageText, note.title) },
-                        onClose = { showText = false },
-                    )
-                }
-            },
-        ) { measurables, c ->
-            val w = c.maxWidth; val h = c.maxHeight
-            if (measurables.size == 1) {
-                val p = measurables[0].measure(Constraints.fixed(w, h))
-                layout(w, h) { p.place(0, 0) }
-            } else if (w > h) {
-                val cw = (w * 0.55f).toInt()
-                val a = measurables[0].measure(Constraints.fixed(cw, h))
-                val b = measurables[1].measure(Constraints.fixed(w - cw, h))
-                layout(w, h) { a.place(0, 0); b.place(cw, 0) }
-            } else {
-                val ch = (h * 0.62f).toInt()
-                val a = measurables[0].measure(Constraints.fixed(w, ch))
-                val b = measurables[1].measure(Constraints.fixed(w, h - ch))
-                layout(w, h) { a.place(0, 0); b.place(0, ch) }
             }
         }
     }
@@ -630,6 +641,69 @@ fun EditorScreen(
     }
 }
 
+/** 紙の隅に置く小さなボタン（指で押せる高さ 40dp は残す） */
+@Composable
+private fun CornerButton(
+    label: String, selected: Boolean = false, enabled: Boolean = true, strong: Boolean = false, dot: Int? = null,
+    blocked: () -> Boolean = { false },
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val bgc = when {
+        selected -> Accent
+        strong -> Accent
+        else -> Color.White.copy(alpha = 0.93f)
+    }
+    val fg = when {
+        selected || strong -> Color.White
+        !enabled -> Color(0xFFBBBBBB)
+        else -> Ink
+    }
+    Row(
+        Modifier.height(40.dp)
+            .background(bgc, shape)
+            .border(1.dp, if (selected || strong) Accent else Color(0xFFBBBBBB), shape)
+            // 線を書いている途中に触れても押した事にしない
+            .clickable(enabled = enabled) { if (!blocked()) onClick() }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Box(Modifier.size(18.dp).background(Color(dot), CircleShape).border(1.dp, Color(0xFF999999), CircleShape))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(label, fontSize = 14.sp, color = fg, fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+    }
+}
+
+/** 隅のボタンの下に出す小さな案内 */
+@Composable
+private fun Hint(text: String, actions: @Composable () -> Unit) {
+    Row(
+        Modifier.padding(top = 4.dp).widthIn(max = 460.dp)
+            .background(Color(0xF2E8F0FE), RoundedCornerShape(10.dp))
+            .padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f, fill = false), fontSize = 13.sp)
+        actions()
+    }
+}
+
+/** 設定パネルの1行（見出し＋折り返すボタン） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Text(title, fontSize = 13.sp, color = Color(0xFF666666), fontWeight = FontWeight.Bold)
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) { content() }
+    }
+}
+
 /**
  * AI に渡す質問文を作る画面。アプリから AI は呼ばない。
  * 質問文をコピーして、ブラウザで Claude を開くところまで。貼り付けと送信は本人が行う。
@@ -706,7 +780,7 @@ private fun Banner(text: String, actions: @Composable () -> Unit) {
 
 @Composable
 private fun TextPanel(text: String, onChange: (String) -> Unit, onCopy: () -> Unit, onShare: () -> Unit, onClose: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(Color(0xFFF6F6F3)).padding(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("変換した文章", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = onCopy) { Text("コピー") }
@@ -714,7 +788,7 @@ private fun TextPanel(text: String, onChange: (String) -> Unit, onCopy: () -> Un
             TextButton(onClick = onClose) { Text("閉じる") }
         }
         if (text.isBlank()) {
-            Text("まだ文章にしていません。上の「文章にする」を押すと、ここに文章が出ます。",
+            Text("まだ文章にしていません。右上の「文章にする」を押すと、ここに文章が出ます。",
                 fontSize = 13.sp, color = Color(0xFF777777), modifier = Modifier.padding(bottom = 6.dp))
         }
         OutlinedTextField(
@@ -752,14 +826,16 @@ private fun BarButton(label: String, enabled: Boolean = true, strong: Boolean = 
 }
 
 @Composable
-private fun ToolChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ToolChip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
+            .heightIn(min = 40.dp)
             .background(if (selected) Ink else Color.Transparent, RoundedCornerShape(18.dp))
             .border(1.dp, if (selected) Ink else Color(0xFFBBBBBB), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 15.sp, color = if (selected) Color.White else Ink)
+        Text(label, fontSize = 15.sp, color = when { selected -> Color.White; !enabled -> Color(0xFFBBBBBB); else -> Ink })
     }
 }

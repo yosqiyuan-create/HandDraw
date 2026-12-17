@@ -27,6 +27,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("defaultPaper", "RULED") ?: "RULED"
         set(v) = sp.edit().putString("defaultPaper", v).apply()
 
+    /** 図形を綺麗に直す（初期値はオフ） */
+    var shapeFix: Boolean
+        get() = sp.getBoolean("shapeFix", false)
+        set(v) = sp.edit().putBoolean("shapeFix", v).apply()
+
     var lastPen: String
         get() = sp.getString("lastPen", "FINE") ?: "FINE"
         set(v) = sp.edit().putString("lastPen", v).apply()
