@@ -305,7 +305,7 @@ class InkCanvasView(context: Context) : View(context) {
         }
         canvas.restore()
         // ベジェ：点と取っ手
-        if (tool == Tool.BEZIER) drawBezierHandles(canvas)
+        if (tool == Tool.BEZIER) { drawBezierHandles(canvas); drawLoupe(canvas) }
         // 写真を動かすモード：選んだ写真の枠と、大きさを変える丸
         if (tool == Tool.IMAGE) {
             selectedImage()?.let { im ->
@@ -688,13 +688,7 @@ class InkCanvasView(context: Context) : View(context) {
             strokes = out
             cacheValid = false
         }
-        // ベジェ曲線は、消しゴムが触れたら1本まるごと消す
-        if (beziers.any { it.hits(x, y, r) }) {
-            beziers = beziers.filterNot { it.hits(x, y, r) }
-            if (activeBezId != null && beziers.none { it.id == activeBezId }) activeBezId = null
-            if (selectedBezId != null && beziers.none { it.id == selectedBezId }) selectedBezId = null
-            cacheValid = false
-        }
+        // ベジェ曲線は消しゴムでは消さない（設定の「選んだ点を消す」「選んだ曲線を消す」で消す）
     }
 
     /** 消しゴムが触れた所でストロークを切る。触れていなければ null */
@@ -802,7 +796,15 @@ class InkCanvasView(context: Context) : View(context) {
     val selectedBezier: BezierPath? get() = beziers.firstOrNull { it.id == selectedBezId }
     val bezierActive: Boolean get() = activeBezId != null
 
-    private fun nodeRadius(): Float = 20f * resources.displayMetrics.density / currentScale()
+    /** 掴む判定の広さ（見た目の四角・丸よりずっと広い。ペン先で掴みやすいように） */
+    private fun nodeRadius(): Float = 30f * resources.displayMetrics.density / currentScale()
+
+    /** 選んでいる点（その曲線の中の番号） */
+    private var selectedNodeIdx = -1
+    val selectedNodeIndex: Int get() = if (selectedBezier != null) selectedNodeIdx else -1
+
+    /** 点や取っ手を動かしている間・点を置いた直後に、指の近くを拡大して見せる */
+    private var loupeX = 0f; private var loupeY = 0f; private var loupeOn = false
 
     private fun bzSet(list: List<BezierPath>) {
         if (!bzPushed) { bzBefore?.let { pushSnap(it) } ?: pushSnap(Snap(strokes, beziers)); bzPushed = true }
@@ -842,6 +844,8 @@ class InkCanvasView(context: Context) : View(context) {
         }
         if (bzDrag != BzDrag.NONE) {
             selectedBezId = bzPathId
+            selectedNodeIdx = bzIndex
+            loupeOn = true; loupeX = x; loupeY = y
             listener?.onBezierSelected()
             invalidate()
             return
@@ -851,6 +855,7 @@ class InkCanvasView(context: Context) : View(context) {
         if (act != null) {
             bzReplace(act.id) { it.copy(nodes = it.nodes + BezierNode(x, y)) }
             bzPathId = act.id; bzIndex = act.nodes.size
+            selectedBezId = act.id
         } else {
             val nb = BezierPath(nodes = listOf(BezierNode(x, y)), color = color, width = strokeWidth)
             bzSet(beziers + nb)
@@ -859,10 +864,15 @@ class InkCanvasView(context: Context) : View(context) {
             listener?.onBezierSelected()
         }
         bzDrag = BzDrag.NEW_HANDLE
+        selectedNodeIdx = bzIndex
+        loupeOn = true; loupeX = x; loupeY = y
+        listener?.onBezierSelected()
     }
 
     private fun bezierMove(x: Float, y: Float) {
-        if (!bzMoved && hypot(x - bzStartX, y - bzStartY) > nodeRadius() * 0.35f) bzMoved = true
+        loupeX = x; loupeY = y; invalidate()
+        // 細かい所もなぞれるよう、動き始めの判定は小さく（見た目の点の大きさくらい）
+        if (!bzMoved && hypot(x - bzStartX, y - bzStartY) > nodeRadius() * 0.2f) bzMoved = true
         if (!bzMoved) return
         val id = bzPathId ?: return
         val i = bzIndex
@@ -891,6 +901,7 @@ class InkCanvasView(context: Context) : View(context) {
             listener?.onHistoryChanged()
         }
         bzDrag = BzDrag.NONE; bzPushed = false; bzBefore = null
+        loupeOn = false
         invalidate()
     }
 
@@ -934,6 +945,23 @@ class InkCanvasView(context: Context) : View(context) {
         bzCommand { bzReplace(b.id) { it.copy(color = c, width = w) } }
     }
 
+    /** 選んでいる点だけを消す（手書きの線や他の曲線はそのまま） */
+    fun deleteSelectedNode(): Boolean {
+        val b = selectedBezier ?: return false
+        val i = selectedNodeIdx
+        if (i !in b.nodes.indices) return false
+        val left = b.nodes.filterIndexed { k, _ -> k != i }
+        bzCommand {
+            if (left.isEmpty()) bzSet(beziers.filterNot { it.id == b.id })
+            else bzReplace(b.id) { it.copy(nodes = left, closed = it.closed && left.size >= 3, fill = if (it.closed && left.size >= 3) it.fill else null) }
+        }
+        if (left.isEmpty()) { if (activeBezId == b.id) activeBezId = null; selectedBezId = null; selectedNodeIdx = -1 }
+        else selectedNodeIdx = (i - 1).coerceAtLeast(0).coerceAtMost(left.size - 1)
+        listener?.onBezierSelected()
+        invalidate()
+        return true
+    }
+
     fun deleteSelectedBezier(): Boolean {
         val b = selectedBezier ?: return false
         bzCommand { bzSet(beziers.filterNot { it.id == b.id }) }
@@ -950,8 +978,8 @@ class InkCanvasView(context: Context) : View(context) {
         if (beziers.isEmpty()) return
         canvas.save(); canvas.concat(viewMatrix)
         val s = currentScale()
-        val nr = 6f * resources.displayMetrics.density / s
-        val hr = 5f * resources.displayMetrics.density / s
+        val nr = 9f * resources.displayMetrics.density / s
+        val hr = 8f * resources.displayMetrics.density / s
         bzLine.strokeWidth = 1.5f * resources.displayMetrics.density / s
         for (b in beziers) {
             val showHandles = b.id == activeBezId || b.id == selectedBezId
@@ -963,12 +991,53 @@ class InkCanvasView(context: Context) : View(context) {
                     canvas.drawCircle(n.inX, n.inY, hr, bzNodeFill)
                 }
                 val last = b.id == activeBezId && i == b.nodes.size - 1
-                bzNodeFill.color = if (last) 0xFFE53935.toInt() else 0xFFFFFFFF.toInt()
+                val first = b.id == activeBezId && i == 0 && b.nodes.size >= 2 && !b.closed
+                val sel = b.id == selectedBezId && i == selectedNodeIdx
+                bzNodeFill.color = when {
+                    last -> 0xFFE53935.toInt()      // 赤：最後の点（もう一度押すと終わる）
+                    first -> 0xFF43A047.toInt()     // 緑：最初の点（押すと閉じる）
+                    sel -> 0xFFFFB300.toInt()       // 黄：選んでいる点
+                    else -> 0xFFFFFFFF.toInt()
+                }
                 canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzNodeFill)
                 canvas.drawRect(n.x - nr, n.y - nr, n.x + nr, n.y + nr, bzLine)
             }
         }
         canvas.restore()
+    }
+
+    private val loupeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF1A73E8.toInt() }
+    private val loupeCross = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xCCE53935.toInt() }
+    private val loupeBg = Paint().apply { color = 0xFFFFFFFF.toInt() }
+    private val loupeClip = Path()
+
+    /** 拡大鏡：指（ペン先）の近くを 3 倍で、指に隠れない所に丸く出す */
+    private fun drawLoupe(canvas: Canvas) {
+        if (!loupeOn || tool != Tool.BEZIER) return
+        val d = resources.displayMetrics.density
+        val rad = 70f * d
+        val zoom = 3f
+        tmpPt[0] = loupeX; tmpPt[1] = loupeY
+        viewMatrix.mapPoints(tmpPt)
+        val fx = tmpPt[0]; val fy = tmpPt[1]
+        // 指の左上に出す。上に余りが無い時は下に、左に余りが無い時は右に
+        var cx = fx - rad * 1.3f; var cy = fy - rad * 1.9f
+        if (cy - rad < 0) cy = fy + rad * 1.9f
+        if (cx - rad < 0) cx = fx + rad * 1.3f
+        if (cx + rad > width) cx = width - rad
+        canvas.save()
+        loupeClip.reset(); loupeClip.addCircle(cx, cy, rad, Path.Direction.CW)
+        canvas.clipPath(loupeClip)
+        canvas.drawCircle(cx, cy, rad, loupeBg)
+        canvas.translate(cx, cy); canvas.scale(zoom, zoom); canvas.translate(-fx, -fy)
+        cache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        drawBezierHandles(canvas)
+        canvas.restore()
+        loupeCross.strokeWidth = 1.2f * d
+        canvas.drawLine(cx - 12f * d, cy, cx + 12f * d, cy, loupeCross)
+        canvas.drawLine(cx, cy - 12f * d, cx, cy + 12f * d, loupeCross)
+        loupeBorder.strokeWidth = 2.5f * d
+        canvas.drawCircle(cx, cy, rad, loupeBorder)
     }
 
     private fun handleRadius(): Float = 26f * resources.displayMetrics.density / currentScale()

@@ -546,7 +546,7 @@ fun EditorScreen(
                         ToolChip("ベジェ", selected = !eraser && bezier) {
                             eraser = false; bezier = true; prefs.lastPen = BEZ_KEY; endRange(); imageMode = false; traceAdjust = false
                             panel = false
-                            toast(ctx, "点を置くと曲線になります。置いたまま引っ張ると曲がり具合が変わります。最後の点をもう一度押すと終わります")
+                            toast(ctx, "点を置くと曲線になります。引っ張ると曲がり具合が変わります。最後の点（赤）で終わる、最初の点（緑）で閉じる")
                         }
                         ToolChip("消しゴム", selected = eraser) { eraser = !eraser }
                     }
@@ -580,7 +580,13 @@ fun EditorScreen(
                         ToolChip("形を閉じる", selected = false, enabled = sel != null && !sel.closed && sel.nodes.size >= 2) {
                             if (!view.closeBezier()) toast(ctx, "点を2つ以上置いてください")
                         }
+                        val nodeIdx = remember(bzTick) { view.selectedNodeIndex }
+                        ToolChip("選んだ点を消す", selected = false, enabled = sel != null && nodeIdx >= 0) { view.deleteSelectedNode() }
                         ToolChip("選んだ曲線を消す", selected = false, enabled = sel != null) { view.deleteSelectedBezier() }
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("最後の点（赤）をもう一度押す＝終わる。最初の点（緑）を押す＝閉じる。点を押すと選べます（黄）。消しゴムは手書きの線だけを消し、ベジェには効きません。",
+                                fontSize = 13.sp, color = Color(0xFF666666))
+                        }
                         Column(Modifier.fillMaxWidth()) {
                             Text(
                                 when {
