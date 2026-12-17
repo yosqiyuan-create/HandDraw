@@ -141,6 +141,7 @@ fun EditorScreen(
     var bezier by remember { mutableStateOf(prefs.lastPen == BEZ_KEY) } // ベジェ曲線のペン
     var bzTick by remember { mutableIntStateOf(0) }
     var fillPicker by remember { mutableStateOf(false) }
+    var guardOn by remember { mutableStateOf(prefs.guardOn) } // 手を置く範囲（入り切りは上の欄のボタン）
     var gradPicker by remember { mutableIntStateOf(0) } // 1=始まりの色 2=終わりの色
     val penKey = if (bezier) BEZ_KEY else pen.name
     val color = remember(pen, bezier, styleTick) { prefs.penColor(penKey, if (bezier) INK_COLORS[0] else defaultColor(pen)) }
@@ -468,7 +469,7 @@ fun EditorScreen(
             )
         }
 
-        // ---------- 右上の隅：ボタン5つ ----------
+        // ---------- 右上の隅：ボタン6つ ----------
         Column(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 val w = { view.isWriting }
@@ -478,6 +479,14 @@ fun EditorScreen(
                 }
                 CornerButton("色", selected = false, dot = color, blocked = w) { colorPicker = true }
                 CornerButton("↶ 戻す", enabled = canUndo, blocked = w) { view.undo() }
+                // 手を置く範囲の入り切り（入＝青・その範囲は書けない／切＝白・点線と文字を消して書ける）
+                CornerButton(if (guardOn) "✋ 手を置く範囲 入" else "手を置く範囲 切", selected = guardOn, blocked = w) {
+                    guardOn = !guardOn
+                    prefs.guardOn = guardOn
+                    prefs.applyTo(view.palm)
+                    view.invalidate()
+                    toast(ctx, if (guardOn) "手を置く範囲を入れました（その範囲は書けません）" else "手を置く範囲を切りました（全面に書けます。手のひらで線が入る事があります）")
+                }
                 CornerButton(if (rangeMode) "範囲を文章にする" else "文章にする", selected = false, strong = true, blocked = w) { showText = false; convertPressed() }
             }
             // 範囲・写真の時だけ、ボタンの下に小さな案内を出す（紙は小さくしない）
