@@ -12,7 +12,7 @@ class PalmFilter {
     /** 大きいタッチを無視するか */
     var sizeCheck: Boolean = true
     /** これより大きいタッチ（mm）は手のひらとして無視 */
-    var maxTouchMm: Float = 15f
+    var maxTouchMm: Float = 20f
     /** 手を置く範囲を使うか */
     var guardOn: Boolean = true
     /** true = 右手で書く（右下を描かない範囲にする）、false = 左手（左下） */

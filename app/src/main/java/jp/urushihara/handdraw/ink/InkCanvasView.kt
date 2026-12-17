@@ -277,11 +277,13 @@ class InkCanvasView(context: Context) : View(context) {
     private fun touchMm(e: MotionEvent, idx: Int): Float {
         val px = e.getTouchMajor(idx)
         if (px <= 0f) return 0f
-        val dpi = resources.displayMetrics.let { (it.xdpi + it.ydpi) / 2f }.takeIf { it > 0f } ?: return 0f
-        return px / dpi * 25.4f
+        return px / screenDpi() * 25.4f
     }
 
-    private fun mmToPx(mm: Float): Float = mm / 25.4f * resources.displayMetrics.xdpi
+    private fun mmToPx(mm: Float): Float = mm / 25.4f * screenDpi()
+
+    /** 画面の dpi。安いタブレットは xdpi が実際とずれて報告されることがあるので、大きくずれる時は densityDpi を使う */
+    private fun screenDpi(): Float = robustDpi(resources.displayMetrics)
 
     private val drawingModes get() = mode == Mode.DRAW || mode == Mode.ERASE || mode == Mode.LASSO
 
@@ -353,21 +355,8 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                // 書いているタッチが途中から大きくなった（手のひらが乗ってきた）→ その線は取り消して無視
-                if (drawingModes) {
-                    val idx = e.findPointerIndex(activeId)
-                    if (idx >= 0 && !isRealStylus(e.getToolType(idx))) {
-                        val mm = touchMm(e, idx)
-                        if (palm.tooBig(mm)) {
-                            lastTouchMm = mm
-                            cancelCurrent()
-                            ignored.add(activeId)
-                            activeId = -1
-                            invalidateCache()
-                            return true
-                        }
-                    }
-                }
+                // 書き始めた線は、接触の大きさが途中で変わっても取り消さない（指は押すと接触が広がるため）。
+                // 手のひらの判定は、タッチを置いた瞬間だけで行う。
                 move(e)
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -392,7 +381,11 @@ class InkCanvasView(context: Context) : View(context) {
                 activeId = -1
                 ignored.clear()
             }
-            MotionEvent.ACTION_CANCEL -> { cancelCurrent(); mode = Mode.NONE; activeId = -1; ignored.clear(); invalidateCache() }
+            MotionEvent.ACTION_CANCEL -> {
+                // システムからタッチを取り上げられた時も、書いた所までの線は残す
+                if (mode == Mode.DRAW || mode == Mode.ERASE) finish() else cancelCurrent()
+                mode = Mode.NONE; activeId = -1; ignored.clear(); invalidateCache()
+            }
         }
         return true
     }
@@ -676,4 +669,11 @@ class InkCanvasView(context: Context) : View(context) {
         }
         return inside
     }
+}
+
+/** xdpi/ydpi が densityDpi から 30% 以上ずれている時は densityDpi を使う */
+internal fun robustDpi(dm: android.util.DisplayMetrics): Float {
+    val d = dm.densityDpi.toFloat().takeIf { it > 0f } ?: 160f
+    val x = (dm.xdpi + dm.ydpi) / 2f
+    return if (x <= 0f || kotlin.math.abs(x - d) / d > 0.3f) d else x
 }

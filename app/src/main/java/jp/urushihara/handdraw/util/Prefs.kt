@@ -31,8 +31,8 @@ class Prefs(ctx: Context) {
 
     /** これより大きいタッチ（mm）は手のひらとして描かない */
     var palmMaxMm: Float
-        get() = sp.getFloat("palmMaxMm", DEFAULT_PALM_MM)
-        set(v) = sp.edit().putFloat("palmMaxMm", v).apply()
+        get() = sp.getFloat("palmMaxMm2", DEFAULT_PALM_MM)
+        set(v) = sp.edit().putFloat("palmMaxMm2", v).apply()
 
     /** 手を置く範囲を使う */
     var guardOn: Boolean
@@ -69,7 +69,7 @@ class Prefs(ctx: Context) {
 
     companion object {
         /** AI ボタンで開く Muse の場所（設定画面で変えられる） */
-        const val DEFAULT_PALM_MM = 15f
+        const val DEFAULT_PALM_MM = 20f
         const val DEFAULT_MUSE_URL = "https://www.meta.ai/"
     }
 }

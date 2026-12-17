@@ -31,9 +31,7 @@ class TouchMeterView(context: Context) : View(context) {
 
     private fun mm(px: Float): Float {
         if (px <= 0f) return 0f
-        val dm = resources.displayMetrics
-        val dpi = (dm.xdpi + dm.ydpi) / 2f
-        return if (dpi > 0f) px / dpi * 25.4f else 0f
+        return px / robustDpi(resources.displayMetrics) * 25.4f
     }
 
     @SuppressLint("ClickableViewAccessibility")

@@ -173,7 +173,7 @@ private fun PalmSettings(prefs: Prefs) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
         Column(Modifier.weight(1f)) {
             Text("大きいタッチは描かない")
-            Text("触れた所が下の大きさより大きい時は、手のひらとみなして線を引きません。書いている途中で大きくなった時も、その線を取り消します。",
+            Text("タッチを置いた瞬間の大きさが下の値より大きい時は、手のひらとみなして線を引きません。書き始めた線は、途中で接触が大きくなっても消しません。",
                 fontSize = 12.sp, color = Color(0xFF777777))
         }
         Switch(checked = sizeCheck, onCheckedChange = { sizeCheck = it; prefs.palmSizeCheck = it })
