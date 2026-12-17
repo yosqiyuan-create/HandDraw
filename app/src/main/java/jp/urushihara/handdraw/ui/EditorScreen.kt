@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -144,6 +145,12 @@ fun EditorScreen(
     var rangeMode by remember { mutableStateOf(false) }
     var rangeCount by remember { mutableIntStateOf(0) }
     var imageMode by remember { mutableStateOf(false) }
+    var traceAdjust by remember { mutableStateOf(false) } // 下絵の大きさ・位置を変えている
+    var traceTick by remember { mutableIntStateOf(0) }     // 下絵を変えたら増やす
+    var confirmTraceDelete by remember { mutableStateOf(false) }
+    var askPdfTrace by remember { mutableStateOf<Pair<List<Page>, String>?>(null) }
+    var askIllusTrace by remember { mutableStateOf(false) }
+    var pdfWithTrace by remember { mutableStateOf(true) }
     var selectedImage by remember { mutableStateOf<String?>(null) }
 
     var confirmDelete by remember { mutableStateOf(false) }
@@ -225,11 +232,12 @@ fun EditorScreen(
 
     // ツールの状態をキャンバスへ反映
     view.tool = when {
-        imageMode -> InkCanvasView.Tool.IMAGE
+        imageMode || traceAdjust -> InkCanvasView.Tool.IMAGE
         rangeMode -> InkCanvasView.Tool.LASSO
         eraser -> InkCanvasView.Tool.ERASER
         else -> InkCanvasView.Tool.PEN
     }
+    view.traceMode = traceAdjust
     view.pen = pen
     view.color = color
     view.strokeWidth = pen.widths[level]
@@ -250,7 +258,7 @@ fun EditorScreen(
         if (i !in note.pages.indices) return
         NoteRepository.flush()
         endRange()
-        imageMode = false
+        imageMode = false; traceAdjust = false
         pageIndex = i
     }
 
@@ -318,7 +326,7 @@ fun EditorScreen(
                 busy = "PDF を作っています…"
                 NoteRepository.flush()
                 withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openOutputStream(uri, "w")!!.use { Exporter.writePdf(it, pages) }
+                    ctx.contentResolver.openOutputStream(uri, "w")!!.use { Exporter.writePdf(it, pages, pdfWithTrace) }
                 }
                 busy = null
                 pdfSaved = Exporter.describeLocation(ctx, uri) to uri
@@ -338,14 +346,14 @@ fun EditorScreen(
     }
 
     /** 「イラストにする」：今のページの絵を PNG に保存 → 質問文をコピー → 共有画面（Muse へ） */
-    fun makeIllustration() {
+    fun makeIllustration(withTrace: Boolean = false) {
         val target = currentPage
         val idx = safeIndex
         scope.launch {
             try {
                 busy = "絵を PNG にしています…"
                 NoteRepository.flush()
-                val saved = withContext(Dispatchers.IO) { IllustrationHelper.savePng(ctx, note, note.pages.indexOf(target).takeIf { it >= 0 } ?: idx) }
+                val saved = withContext(Dispatchers.IO) { IllustrationHelper.savePng(ctx, note, note.pages.indexOf(target).takeIf { it >= 0 } ?: idx, withTrace) }
                 copyToClipboard(ctx, "HandDraw 質問文", IllustrationHelper.PROMPT)
                 busy = null
                 val museFound = IllustrationHelper.museTargets(ctx, IllustrationHelper.shareIntent(saved)).isNotEmpty()
@@ -361,6 +369,47 @@ fun EditorScreen(
         }
     }
 
+    /** イラスト：下絵が非表示なら入れない。表示中なら入れるかを聞く */
+    fun askIllus() {
+        if (page.trace != null && page.traceVisible) askIllusTrace = true else makeIllustration(false)
+    }
+
+    fun endTraceAdjust() {
+        traceAdjust = false; view.selectedImageId = null; selectedImage = null
+        NoteRepository.touch(note, page)
+    }
+
+    // ---------- 下絵の写真を選ぶ → アプリの中へコピー ----------
+    val tracePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val target = currentPage
+        scope.launch {
+            try {
+                busy = "下絵の写真を取り込んでいます…"
+                val im = withContext(Dispatchers.IO) { ImageStore.importFrom(ctx, uri) }
+                // 紙に収まる一番大きい大きさで、真ん中に
+                var w = PAGE_W
+                var h = w * im.height / im.width.coerceAtLeast(1)
+                if (h > PAGE_H) { h = PAGE_H; w = h * im.width / im.height.coerceAtLeast(1) }
+                target.trace = PageImage(file = im.file, x = (PAGE_W - w) / 2f, y = (PAGE_H - h) / 2f, w = w, h = h)
+                target.traceVisible = true
+                target.traceLocked = false
+                NoteRepository.touch(note, target)
+                NoteRepository.flush()
+                traceTick++
+                view.refreshImages()
+                eraser = false; endRange(); imageMode = false
+                traceAdjust = true
+                view.selectedImageId = target.trace?.id
+                selectedImage = target.trace?.id
+                busy = null
+            } catch (t: Throwable) {
+                busy = null
+                ErrorReporter.report(t, "下絵の写真を取り込めませんでした")
+            }
+        }
+    }
+
     fun savePdf(pages: List<Page>, name: String) {
         pendingPdf = pages
         try { pdfSaver.launch("$name.pdf") } catch (t: Throwable) {
@@ -368,6 +417,13 @@ fun EditorScreen(
             ErrorReporter.report(t, "保存先を選ぶ画面を開けませんでした")
         }
     }
+
+    /** PDF：表示中の下絵があるページを含む時は、入れるかを先に聞く */
+    fun askPdf(pages: List<Page>, name: String) {
+        if (pages.any { it.trace != null && it.traceVisible }) askPdfTrace = pages to name
+        else { pdfWithTrace = false; savePdf(pages, name) }
+    }
+
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fullH = maxHeight
@@ -410,6 +466,18 @@ fun EditorScreen(
                     if (rangeCount > 0) "囲んだ字を選びました。「範囲を文章にする」を押してください。"
                     else "変換したい字を指でぐるっと囲んでください。",
                 ) { TextButton(onClick = { endRange() }) { Text("範囲をやめる") } }
+            }
+            if (traceAdjust) {
+                Hint(
+                    if (selectedImage == null) "下絵の写真をタッチしてください。"
+                    else "下絵をなぞって移動、右下の青い丸で大きさを変えます。",
+                ) {
+                    TextButton(onClick = {
+                        page.traceLocked = true; traceTick++; endTraceAdjust()
+                        toast(ctx, "下絵を固定しました。描いても動きません")
+                    }) { Text("固定する") }
+                    TextButton(onClick = { endTraceAdjust() }) { Text("完了") }
+                }
             }
             if (imageMode) {
                 Hint(
@@ -541,12 +609,57 @@ fun EditorScreen(
                             else { endRange(); eraser = false; imageMode = true; panel = false }
                         }
                     }
+                    Section("下絵の写真") {
+                        val tr = remember(traceTick, page.id) { page.trace }
+                        if (tr == null) {
+                            ToolChip("下絵の写真を選ぶ", selected = false) {
+                                panel = false
+                                try { tracePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                                catch (t: Throwable) { ErrorReporter.report(t, "写真を選ぶ画面を開けませんでした") }
+                            }
+                        } else {
+                            val visible = remember(traceTick, page.id) { page.traceVisible }
+                            val locked = remember(traceTick, page.id) { page.traceLocked }
+                            ToolChip("表示する", selected = visible) {
+                                page.traceVisible = true; traceTick++; view.refreshImages(); NoteRepository.touch(note, page)
+                            }
+                            ToolChip("隠す", selected = !visible) {
+                                page.traceVisible = false; traceTick++; view.refreshImages(); NoteRepository.touch(note, page)
+                            }
+                            ToolChip("大きさ・位置を変える", selected = traceAdjust, enabled = !locked) {
+                                eraser = false; endRange(); imageMode = false
+                                if (!page.traceVisible) { page.traceVisible = true; traceTick++ }
+                                traceAdjust = true; panel = false
+                                view.selectedImageId = page.trace?.id; selectedImage = page.trace?.id
+                                view.refreshImages()
+                            }
+                            ToolChip(if (locked) "固定中（押すと外す）" else "固定する", selected = locked) {
+                                page.traceLocked = !locked; traceTick++
+                                if (page.traceLocked && traceAdjust) endTraceAdjust() else NoteRepository.touch(note, page)
+                            }
+                            ToolChip("取り替える", selected = false) {
+                                panel = false
+                                try { tracePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                                catch (t: Throwable) { ErrorReporter.report(t, "写真を選ぶ画面を開けませんでした") }
+                            }
+                            ToolChip("下絵を消す", selected = false) { confirmTraceDelete = true }
+                            var alpha by remember(traceTick, page.id) { mutableStateOf(page.traceAlpha) }
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("薄さ（右ほど濃い）：${(alpha * 100).toInt()}%", fontSize = 14.sp)
+                                Slider(
+                                    value = alpha, valueRange = 0.05f..0.9f,
+                                    onValueChange = { alpha = it; page.traceAlpha = it; view.refreshImages() },
+                                    onValueChangeFinished = { NoteRepository.touch(note, page) },
+                                )
+                            }
+                        }
+                    }
                     Section("PDF・書き出し") {
                         ToolChip("このページを PDF で保存", selected = false) {
-                            savePdf(listOf(page), Exporter.safeName(note.title) + "_p${safeIndex + 1}")
+                            askPdf(listOf(page), Exporter.safeName(note.title) + "_p${safeIndex + 1}")
                         }
                         ToolChip("ノート全体を PDF で保存", selected = false) {
-                            savePdf(note.pages, Exporter.safeName(note.title))
+                            askPdf(note.pages, Exporter.safeName(note.title))
                         }
                         ToolChip("このページを画像で共有", selected = false) {
                             try { Exporter.shareFile(ctx, Exporter.pagePng(ctx, note, safeIndex), "image/png", "${note.title} p.${safeIndex + 1}") }
@@ -555,7 +668,7 @@ fun EditorScreen(
                     }
                     Section("AI") {
                         ToolChip("AI に聞く（Claude）", selected = false) { aiDialog = true }
-                        ToolChip("イラストにする（Muse へ）", selected = false) { makeIllustration() }
+                        ToolChip("イラストにする（Muse へ）", selected = false) { askIllus() }
                     }
                     Section("その他") {
                         ToolChip("ノートの名前を変える", selected = false) { renaming = true }
@@ -653,6 +766,43 @@ fun EditorScreen(
             },
             confirmButton = { TextButton(onClick = { openShare(saved) }) { Text("共有画面を開く") } },
             dismissButton = { TextButton(onClick = { illus = null }) { Text("閉じる") } },
+        )
+    }
+    askPdfTrace?.let { (pages, name) ->
+        AlertDialog(
+            onDismissRequest = { askPdfTrace = null },
+            title = { Text("下絵の写真") },
+            text = { Text("表示している下絵の写真を PDF に入れますか？（隠している下絵は入れません）") },
+            confirmButton = { TextButton(onClick = { askPdfTrace = null; pdfWithTrace = true; savePdf(pages, name) }) { Text("入れる") } },
+            dismissButton = { TextButton(onClick = { askPdfTrace = null; pdfWithTrace = false; savePdf(pages, name) }) { Text("入れない") } },
+        )
+    }
+    if (askIllusTrace) {
+        AlertDialog(
+            onDismissRequest = { askIllusTrace = false },
+            title = { Text("下絵の写真") },
+            text = { Text("下絵の写真を PNG に入れますか？\n入れない時は、自分で描いた絵（と貼った写真）だけになります。") },
+            confirmButton = { TextButton(onClick = { askIllusTrace = false; makeIllustration(true) }) { Text("入れる") } },
+            dismissButton = { TextButton(onClick = { askIllusTrace = false; makeIllustration(false) }) { Text("入れない") } },
+        )
+    }
+    if (confirmTraceDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmTraceDelete = false },
+            title = { Text("下絵の写真を消す") },
+            text = { Text("このページの下絵の写真を消します。手書きの線は消えません。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmTraceDelete = false
+                    traceAdjust = false
+                    page.trace = null; page.traceLocked = false; page.traceVisible = true
+                    traceTick++
+                    view.selectedImageId = null; selectedImage = null
+                    view.refreshImages()
+                    NoteRepository.touch(note, page)
+                }) { Text("消す", color = Color(0xFFC62828)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmTraceDelete = false }) { Text("やめる") } },
         )
     }
     if (confirmImageDelete) {

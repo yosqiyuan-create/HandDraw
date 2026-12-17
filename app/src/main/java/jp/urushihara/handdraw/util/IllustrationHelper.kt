@@ -46,14 +46,15 @@ object IllustrationHelper {
      * 絵と写真のある範囲に少し余白を付けて切り取り、長辺が 1024px 以上になるように拡大する
      * （普通の書き出しより縮める事はしないので、線は細くならない）。
      */
-    fun renderIllustration(page: Page): Bitmap {
+    fun renderIllustration(page: Page, withTrace: Boolean = false): Bitmap {
         var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
         for (s in page.strokes) {
             if (s.size == 0) continue
             val bb = s.bounds(); val hw = s.width
             l = min(l, bb[0] - hw); t = min(t, bb[1] - hw); r = max(r, bb[2] + hw); b = max(b, bb[3] + hw)
         }
-        for (im in page.images) {
+        val tr = if (withTrace) page.trace else null
+        for (im in page.images + listOfNotNull(tr)) {
             l = min(l, im.x); t = min(t, im.y); r = max(r, im.x + im.w); b = max(b, im.y + im.h)
         }
         if (l > r || t > b) throw NothingToDrawException()
@@ -75,6 +76,7 @@ object IllustrationHelper {
         c.drawColor(Color.WHITE)
         c.scale(scale, scale)
         c.translate(-l, -t)
+        if (tr != null) InkRenderer.drawTrace(c, page)
         InkRenderer.drawImages(c, page.images)
         InkRenderer.drawStrokes(c, page.strokes)
         return bmp
@@ -91,10 +93,10 @@ object IllustrationHelper {
      * Android 9 以前：アプリ専用の写真フォルダ（場所は画面に出す）。
      * 元のノートには何もしない。
      */
-    fun savePng(ctx: Context, note: Note, index: Int): Saved {
+    fun savePng(ctx: Context, note: Note, index: Int, withTrace: Boolean = false): Saved {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.JAPAN).format(Date())
         val name = "HandDraw_${Exporter.safeName(note.title)}_p${index + 1}_$stamp.png"
-        val bmp = renderIllustration(note.pages[index])
+        val bmp = renderIllustration(note.pages[index], withTrace)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val rel = Environment.DIRECTORY_PICTURES + "/HandDraw"

@@ -36,7 +36,7 @@ object Exporter {
      * PDF を書き出す（A4）。背景・罫線・貼った写真・手書き・綺麗に直した図形を全部入れる。
      * 線はそのまま（ベクターで）描くので、拡大しても粗くならない。
      */
-    fun writePdf(out: java.io.OutputStream, pages: List<Page>) {
+    fun writePdf(out: java.io.OutputStream, pages: List<Page>, withTrace: Boolean = true) {
         val doc = PdfDocument()
         try {
             val w = 595; val h = 842
@@ -44,7 +44,8 @@ object Exporter {
                 val info = PdfDocument.PageInfo.Builder(w, h, i + 1).create()
                 val pg = doc.startPage(info)
                 pg.canvas.scale(w / PAGE_W, h / PAGE_H)
-                InkRenderer.drawPage(pg.canvas, p)
+                // 下絵：入れると選んだ時だけ、表示中のページの物を入れる
+                InkRenderer.drawPage(pg.canvas, p, withTrace && p.trace != null && p.traceVisible)
                 doc.finishPage(pg)
             }
             doc.writeTo(out)

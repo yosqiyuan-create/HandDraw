@@ -234,6 +234,7 @@ class InkCanvasView(context: Context) : View(context) {
         val p = page
         if (p != null) {
             InkRenderer.drawPaper(c, p.paper, p.bgColor)
+            if (p.trace != null && (p.traceVisible || traceMode)) InkRenderer.drawTrace(c, p)
             InkRenderer.drawImages(c, p.images)
         }
         InkRenderer.drawStrokes(c, strokes)
@@ -724,7 +725,14 @@ class InkCanvasView(context: Context) : View(context) {
     private var imgAspect = 1f
     private var imgChanged = false
 
-    private fun selectedImage(): PageImage? = page?.images?.firstOrNull { it.id == selectedImageId }
+    /** true の時、写真を動かす操作は「下絵の写真」だけに効く */
+    var traceMode = false
+        set(v) { if (field != v) { field = v; invalidateCache() } }
+
+    private fun movable(): List<PageImage> =
+        if (traceMode) listOfNotNull(page?.trace?.takeIf { page?.traceLocked != true }) else page?.images ?: emptyList()
+
+    private fun selectedImage(): PageImage? = movable().firstOrNull { it.id == selectedImageId }
 
     private fun handleRadius(): Float = 26f * resources.displayMetrics.density / currentScale()
 
@@ -740,7 +748,7 @@ class InkCanvasView(context: Context) : View(context) {
                     imgDrag = ImgDrag.RESIZE; imgAspect = sel.h / max(1f, sel.w)
                     return
                 }
-                val hit = page?.images?.lastOrNull { x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h }
+                val hit = movable().lastOrNull { x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h }
                 if (hit != null) {
                     if (hit.id != selectedImageId) { selectedImageId = hit.id; listener?.onImageSelected(hit.id) }
                     imgDrag = ImgDrag.MOVE; imgOffX = x - hit.x; imgOffY = y - hit.y

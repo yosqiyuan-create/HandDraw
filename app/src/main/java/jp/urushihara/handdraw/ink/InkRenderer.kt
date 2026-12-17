@@ -63,8 +63,12 @@ object InkRenderer {
         for (s in strokes) if (s.pen != PenType.HIGHLIGHTER) drawStroke(c, s)
     }
 
-    fun drawPage(c: Canvas, page: Page) {
+    /**
+     * @param withTrace 下絵の写真を入れるか（初期値：表示中なら入れる）
+     */
+    fun drawPage(c: Canvas, page: Page, withTrace: Boolean = page.trace != null && page.traceVisible) {
         drawPaper(c, page.paper, page.bgColor)
+        if (withTrace) drawTrace(c, page)
         drawImages(c, page.images)
         drawStrokes(c, page.strokes)
     }
@@ -73,6 +77,22 @@ object InkRenderer {
     private val missingPaint = Paint().apply { color = 0x22000000 }
     private val missingText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt(); textSize = 22f }
     private val dst = android.graphics.RectF()
+
+    private val tracePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    /** 下絵の写真（紙のすぐ上・一番下に、薄く） */
+    fun drawTrace(c: Canvas, page: Page) {
+        val t = page.trace ?: return
+        dst.set(t.x, t.y, t.x + t.w, t.y + t.h)
+        val b = ImageStore.bitmap(t.file)
+        if (b != null) {
+            tracePaint.alpha = (page.traceAlpha.coerceIn(0.05f, 0.9f) * 255).toInt()
+            c.drawBitmap(b, null, dst, tracePaint)
+        } else {
+            c.drawRect(dst, missingPaint)
+            c.drawText("下絵の写真が見つかりません", t.x + 10f, t.y + 30f, missingText)
+        }
+    }
 
     /** 貼った写真（紙の上、手書きの下） */
     fun drawImages(c: Canvas, images: List<PageImage>) {

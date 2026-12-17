@@ -80,4 +80,23 @@ class ShapeTest {
         assertEquals(0, o.notes[0].pages[0].images.size)
         assertEquals(false, o.notes[0].pages[0].strokes[0].shape)
     }
+
+    @Test fun traceJsonAndOldFormat() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val pg = Page(trace = PageImage(file = "t.jpg", x = 0f, y = 0f, w = 100f, h = 50f), traceAlpha = 0.5f, traceVisible = false, traceLocked = true)
+        val n = Note(title = "下絵", pages = listOf(pg))
+        val back = json.decodeFromString(ExportFile.serializer(), json.encodeToString(ExportFile.serializer(), ExportFile(notes = listOf(n))))
+        val b = back.notes[0].pages[0]
+        assertEquals("t.jpg", b.trace!!.file)
+        assertEquals(0.5f, b.traceAlpha)
+        assertEquals(false, b.traceVisible)
+        assertEquals(true, b.traceLocked)
+        // 下絵のファイルも「使っている写真」に入る（掃除で消されない・JSON に入る）
+        assertTrue(jp.urushihara.handdraw.data.NoteRepository.usedImages(listOf(n)).contains("t.jpg"))
+        // 前の版の JSON（trace が無い）も読める
+        val old = """{"notes":[{"id":"x","title":"t","pages":[{"strokes":[]}]}]}"""
+        val o = json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0]
+        assertEquals(null, o.trace)
+        assertEquals(true, o.traceVisible)
+    }
 }

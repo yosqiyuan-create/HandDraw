@@ -86,6 +86,14 @@ class Page(
     var updatedAt: Long = System.currentTimeMillis(),
     /** 貼った写真（下から順に重ねる） */
     var images: List<PageImage> = emptyList(),
+    /** 下絵の写真（v1.0.8）。紙の上に薄く出し、その上から描く。ファイルは files/images に保存 */
+    var trace: PageImage? = null,
+    /** 下絵の濃さ（0.05〜0.9） */
+    var traceAlpha: Float = 0.35f,
+    /** 下絵を表示するか */
+    var traceVisible: Boolean = true,
+    /** 下絵を固定したか（固定したら動かない） */
+    var traceLocked: Boolean = false,
 )
 
 @Serializable
