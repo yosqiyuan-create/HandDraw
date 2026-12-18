@@ -6,8 +6,8 @@ plugins {
 }
 
 // バージョンはここだけで管理する（versionCode は毎回 1 ずつ増やす）
-val appVersionName = "1.0.12"
-val appVersionCode = 15
+val appVersionName = "1.0.13"
+val appVersionCode = 16
 
 // 署名キーは環境変数から読む。キー本体はリポジトリに入れない（README 参照）
 val ksPath: String? = System.getenv("HANDDRAW_KEYSTORE")
@@ -86,6 +86,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // 端末内で動く無料の手書き認識（ストロークから認識）
     implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
+    // 写真の文字の読み取り（日本語・縦書き対応、v1.0.13）。端末の中だけで動き、無料。
+    // 本番は Google Play 開発者サービスの中の読み取り部品を使う（APK を 25MB 未満に保つため。モデルは端末が一度だけ取る）。
+    // 仮想端末での確認用だけ、モデルを APK に入れた版を使う（-PocrBundled=true）。使い方（API）は同じ。
+    if (project.findProperty("ocrBundled") == "true") implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    else implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -96,7 +96,48 @@ class Page(
     var traceLocked: Boolean = false,
     /** ベジェ曲線（v1.0.9）。手書きの線の下、写真の上に描く */
     var beziers: List<BezierPath> = emptyList(),
+    /** 写真の文字を読み取ったページ（v1.0.13）。元の写真と、同じ形に並べた文字を持つ */
+    var ocr: OcrPage? = null,
 )
+
+/**
+ * 写真から読み取った文字の1行（v1.0.13）。位置と大きさは元の写真のピクセルで持つ。
+ * vertical は縦書きの行（上から下へ1文字ずつ並べる）。
+ */
+@Serializable
+data class OcrLine(
+    val text: String,
+    val x: Float, val y: Float, val w: Float, val h: Float,
+    val vertical: Boolean = false,
+    /** 行の傾き（度）。少し斜めに写った写真でも、同じ傾きで出す */
+    val angle: Float = 0f,
+)
+
+/**
+ * 写真の文字のページ（v1.0.13）。
+ * image は元の写真のコピー（files/images。選んだ元の写真は書き換えない）。
+ * 変換した文字は別ファイル（files/ocr/<id>.txt と .json）にも保存する。
+ * view: 0 = 文字のページ, 1 = 元の写真, 2 = 写真に文字を重ねる
+ */
+@Serializable
+data class OcrPage(
+    val id: String = UUID.randomUUID().toString(),
+    val image: String,
+    val imgW: Int,
+    val imgH: Int,
+    val lines: List<OcrLine> = emptyList(),
+    val view: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    /** コピー用の文字（読み取った順、行ごとに改行） */
+    fun fullText(): String = lines.joinToString("\n") { it.text }
+
+    /** 写真を紙（pw × ph）の中に、縦横比を保って一番大きく置いた時の [倍率, 左, 上] */
+    fun fit(pw: Float, ph: Float): FloatArray {
+        val k = minOf(pw / imgW.coerceAtLeast(1), ph / imgH.coerceAtLeast(1))
+        return floatArrayOf(k, (pw - imgW * k) / 2f, (ph - imgH * k) / 2f)
+    }
+}
 
 @Serializable
 class Note(

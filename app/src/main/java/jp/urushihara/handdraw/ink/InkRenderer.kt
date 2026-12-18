@@ -68,6 +68,7 @@ object InkRenderer {
      */
     fun drawPage(c: Canvas, page: Page, withTrace: Boolean = page.trace != null && page.traceVisible) {
         drawPaper(c, page.paper, page.bgColor)
+        page.ocr?.let { drawOcr(c, it) }
         if (withTrace) drawTrace(c, page)
         drawImages(c, page.images)
         drawBeziers(c, page.beziers)
@@ -227,6 +228,84 @@ object InkRenderer {
         // 書き始めと書き終わりを少し細くして筆らしくする
         if (n > 3) { out[0] *= 0.6f; out[n - 1] *= 0.5f }
         return out
+    }
+
+    // ---------------- 写真の文字のページ（v1.0.13） ----------------
+    private val ocrText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A1A.toInt() }
+    private val ocrPhoto = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val ocrFm = Paint.FontMetrics()
+    private val ocrBounds = android.graphics.Rect()
+    /** 縦書きで、升目の右上に寄せる文字（句読点） */
+    private const val TOP_RIGHT_IN_VERTICAL = "。、．，"
+    /** 縦書きで 90 度回して置く文字（伸ばす棒・括弧・矢印など） */
+    private const val ROTATE_IN_VERTICAL = "ー－-―‐～〜…‥（）()「」『』【】〔〕［］[]｛｝{}＜＞<>〈〉《》＝=→←"
+
+    /**
+     * 写真の文字のページを描く。view 0 = 文字, 1 = 元の写真, 2 = 写真に文字を重ねる。
+     * 文字は元の写真と同じ場所・同じ行・同じ縦横・近い大きさで出す。
+     */
+    fun drawOcr(c: Canvas, o: jp.urushihara.handdraw.model.OcrPage, view: Int = o.view) {
+        val f = o.fit(PAGE_W, PAGE_H)
+        val k = f[0]; val ox = f[1]; val oy = f[2]
+        if (view == 1 || view == 2) {
+            dst.set(ox, oy, ox + o.imgW * k, oy + o.imgH * k)
+            val b = ImageStore.bitmap(o.image)
+            ocrPhoto.alpha = if (view == 2) 90 else 255
+            if (b != null) c.drawBitmap(b, null, dst, ocrPhoto)
+            else { c.drawRect(dst, missingPaint); c.drawText("写真が見つかりません", ox + 10f, oy + 30f, missingText) }
+            if (view == 1) return
+        }
+        ocrText.color = if (view == 2) 0xFFD32F2F.toInt() else 0xFF1A1A1A.toInt()
+        for (l in o.lines) drawOcrLine(c, l, k, ox, oy)
+    }
+
+    fun drawOcrLine(c: Canvas, l: jp.urushihara.handdraw.model.OcrLine, k: Float, ox: Float, oy: Float) {
+        val x = ox + l.x * k; val y = oy + l.y * k; val w = l.w * k; val h = l.h * k
+        if (w <= 0f || h <= 0f || l.text.isEmpty()) return
+        if (l.vertical) {
+            val cps = l.text.codePoints().toArray()
+            val cell = h / cps.size
+            val size = minOf(w * 0.92f, cell * 0.98f).coerceAtLeast(2f)
+            ocrText.textSize = size; ocrText.textScaleX = 1f
+            ocrText.getFontMetrics(ocrFm)
+            val cx = x + w / 2f
+            for ((i, cp) in cps.withIndex()) {
+                val ch = String(Character.toChars(cp))
+                val cy = y + cell * (i + 0.5f)
+                val cw = ocrText.measureText(ch)
+                val base = cy - (ocrFm.ascent + ocrFm.descent) / 2f
+                if (TOP_RIGHT_IN_VERTICAL.contains(ch)) {
+                    // 横書き用の字形は左下にあるので、縦書きの位置（右上）へずらす
+                    c.drawText(ch, cx - cw / 2f + size * 0.55f, base - size * 0.55f, ocrText)
+                } else if (ROTATE_IN_VERTICAL.contains(ch)) {
+                    c.save(); c.rotate(90f, cx, cy)
+                    c.drawText(ch, cx - cw / 2f, base, ocrText)
+                    c.restore()
+                } else c.drawText(ch, cx - cw / 2f, base, ocrText)
+            }
+        } else {
+            // 文字の黒い部分（インク）の外形を、読み取った行の四角にぴったり合わせる
+            ocrText.textScaleX = 1f
+            ocrText.textSize = 100f
+            ocrText.getTextBounds(l.text, 0, l.text.length, ocrBounds)
+            val inkH100 = ocrBounds.height().toFloat().coerceAtLeast(1f)
+            val size = (h * 100f / inkH100).coerceIn(h * 0.7f, h * 1.25f).coerceAtLeast(2f)
+            ocrText.textSize = size
+            ocrText.getTextBounds(l.text, 0, l.text.length, ocrBounds)
+            val inkW = ocrBounds.width().toFloat()
+            // 行の幅に合わせて文字の横幅だけを少し詰める・広げる（行の長さを元の写真にそろえる）
+            val sx = if (inkW > 0f) (w / inkW).coerceIn(0.45f, 1.6f) else 1f
+            ocrText.textScaleX = sx
+            val cx = x + w / 2f; val cy = y + h / 2f
+            // インクの上下の真ん中を行の真ん中に、インクの左端を行の左端に
+            val base = cy - (ocrBounds.top + ocrBounds.bottom) / 2f
+            val left = x - ocrBounds.left * sx
+            c.save()
+            if (l.angle != 0f) c.rotate(l.angle, cx, cy)
+            c.drawText(l.text, left, base, ocrText)
+            c.restore()
+            ocrText.textScaleX = 1f
+        }
     }
 
     fun renderBitmap(page: Page, widthPx: Int): Bitmap {

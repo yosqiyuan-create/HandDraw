@@ -262,6 +262,7 @@ class InkCanvasView(context: Context) : View(context) {
         val p = page
         if (p != null) {
             InkRenderer.drawPaper(c, p.paper, p.bgColor)
+            p.ocr?.let { InkRenderer.drawOcr(c, it) }
             if (p.trace != null && (p.traceVisible || traceMode)) InkRenderer.drawTrace(c, p)
             InkRenderer.drawImages(c, p.images)
         }

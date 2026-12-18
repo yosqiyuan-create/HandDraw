@@ -84,6 +84,9 @@ import jp.urushihara.handdraw.model.Page
 import jp.urushihara.handdraw.model.PageImage
 import jp.urushihara.handdraw.model.PaperType
 import jp.urushihara.handdraw.model.PenType
+import jp.urushihara.handdraw.model.OcrLine
+import jp.urushihara.handdraw.model.OcrPage
+import jp.urushihara.handdraw.recog.PhotoOcr
 import jp.urushihara.handdraw.model.Stroke
 import jp.urushihara.handdraw.recog.HandwritingRecognizer
 import jp.urushihara.handdraw.recog.LineResult
@@ -153,6 +156,10 @@ fun EditorScreen(
 
     var panel by remember { mutableStateOf(false) } // 設定パネル
     var busy by remember { mutableStateOf<String?>(null) }
+    // 写真の文字のページ（v1.0.13）
+    var ocrView by remember(page.id) { mutableIntStateOf(page.ocr?.view ?: 0) }
+    var ocrEdit by remember { mutableStateOf(false) }
+    var ocrDone by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Pair<List<LineResult>, String>?>(null) }
     var rangeMode by remember { mutableStateOf(false) }
     var rangeCount by remember { mutableIntStateOf(0) }
@@ -286,6 +293,14 @@ fun EditorScreen(
         goTo(safeIndex + 1)
     }
 
+    fun setOcrView(v: Int) {
+        val o = page.ocr ?: return
+        page.ocr = o.copy(view = v)
+        NoteRepository.touch(note, page)
+        ocrView = v
+        view.refreshPaper()
+    }
+
     fun setText(t: String) {
         pageText = t
         page.text = t
@@ -333,6 +348,43 @@ fun EditorScreen(
             } catch (t: Throwable) {
                 busy = null
                 ErrorReporter.report(t, "写真を貼れませんでした")
+            }
+        }
+    }
+
+    // ---------- 写真の文字を読み取る（v1.0.13）：写真はコピーして使い、元の写真は書き換えない ----------
+    val ocrPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                busy = "写真の文字を読み取っています…（初めての時は読み取りの部品を取るので少し時間がかかります）"
+                val im = withContext(Dispatchers.IO) { ImageStore.importFrom(ctx, uri) }
+                val ocr = PhotoOcr.recognize(im.file)
+                if (ocr.lines.isEmpty()) {
+                    busy = null
+                    ocrDone = "写真の中に文字が見つかりませんでした。明るく、まっすぐ写した写真でもう一度お試しください。"
+                    return@launch
+                }
+                val dir = withContext(Dispatchers.IO) { PhotoOcr.saveFiles(ctx, note.title, ocr) }
+                // 今のページの後ろに「文字のページ」を足す（紙は無地・白。元の写真と同じ様式で文字を並べる）
+                val np = Page(paper = PaperType.PLAIN, bgColor = 0xFFFFFFFF.toInt(), text = ocr.fullText(), ocr = ocr)
+                val l = note.pages.toMutableList()
+                l.add(safeIndex + 1, np)
+                note.pages = l
+                NoteRepository.touch(note, np)
+                NoteRepository.flush()
+                structureTick++
+                busy = null
+                goTo(safeIndex + 1)
+                ocrDone = "写真の文字を ${ocr.lines.size} 行読み取り、次のページに元の写真と同じ形で並べました。\n\n" +
+                    "・左上の「元の写真を見る」「文字のページを見る」で切り替えて見比べられます。\n" +
+                    "・設定の「文字を直す」で間違えた文字を直せます。「文字を全部コピー」でコピーできます。\n" +
+                    "・選んだ元の写真は書き換えていません（アプリの中にコピーして使っています）。\n\n" +
+                    "変換した文字の保存先（写真とは別のファイル）：\n" +
+                    dir.absolutePath.replace("/storage/emulated/0/", "内部ストレージ/") + "/\n${ocr.id}.txt（文字）\n${ocr.id}.json（位置つき）"
+            } catch (t: Throwable) {
+                busy = null
+                ErrorReporter.report(t, "写真の文字を読み取れませんでした（Google Play 開発者サービスが入っていない端末では動きません。初めての時は読み取りの部品を取るためにネット接続が必要です）")
             }
         }
     }
@@ -467,6 +519,13 @@ fun EditorScreen(
                 "HandDraw by Urushihara v${BuildConfig.VERSION_NAME}",
                 fontSize = 11.sp, color = Color(0xFF777777), modifier = Modifier.padding(top = 2.dp, start = 2.dp),
             )
+            // 写真の文字のページだけ：元の写真と文字のページを切り替えて見比べる
+            if (page.ocr != null) {
+                Spacer(Modifier.height(4.dp))
+                CornerButton(if (ocrView == 1) "文字のページを見る" else "元の写真を見る", selected = ocrView == 1, blocked = { view.isWriting }) {
+                    setOcrView(if (ocrView == 1) 0 else 1)
+                }
+            }
         }
 
         // ---------- 右上の隅：ボタン6つ ----------
@@ -688,6 +747,25 @@ fun EditorScreen(
                             if (pageText.isBlank()) toast(ctx, "まだ文章にしていません") else Exporter.shareText(ctx, pageText, note.title)
                         }
                     }
+                    Section("写真の文字（OCR）") {
+                        ToolChip("写真の文字を読み取る", selected = false) {
+                            panel = false
+                            try { ocrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                            catch (t: Throwable) { ErrorReporter.report(t, "写真を選ぶ画面を開けませんでした") }
+                        }
+                        if (page.ocr != null) {
+                            ToolChip("文字のページ", selected = ocrView == 0) { setOcrView(0) }
+                            ToolChip("元の写真", selected = ocrView == 1) { setOcrView(1) }
+                            ToolChip("重ねて見比べる", selected = ocrView == 2) { setOcrView(2) }
+                            ToolChip("文字を全部コピー", selected = false) {
+                                copyToClipboard(ctx, "HandDraw", page.ocr?.fullText() ?: ""); toast(ctx, "文字を全部コピーしました")
+                            }
+                            ToolChip("文字を直す", selected = false) { ocrEdit = true }
+                        } else Column(Modifier.fillMaxWidth()) {
+                            Text("本や書類の写真を選ぶと、文字を読み取って、元の写真と同じ場所・同じ行・同じ縦書き／横書き・近い大きさで並べたページを次に作ります。",
+                                fontSize = 13.sp, color = Color(0xFF666666))
+                        }
+                    }
                     Section("写真") {
                         ToolChip("写真を貼る", selected = false) {
                             panel = false
@@ -796,6 +874,31 @@ fun EditorScreen(
                 result = null
                 if (rangeMode) endRange()
                 showText = true
+            },
+        )
+    }
+    ocrDone?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { ocrDone = null },
+            title = { Text("写真の文字") },
+            text = { Text(msg, fontSize = 14.sp) },
+            confirmButton = { TextButton(onClick = { ocrDone = null }) { Text("閉じる") } },
+        )
+    }
+    if (ocrEdit) page.ocr?.let { o ->
+        OcrEditDialog(
+            ocr = o,
+            onCopy = { t -> copyToClipboard(ctx, "HandDraw", t); toast(ctx, "コピーしました") },
+            onDismiss = { ocrEdit = false },
+            onSave = { lines ->
+                ocrEdit = false
+                val no = o.copy(lines = lines)
+                page.ocr = no
+                setText(no.fullText())
+                NoteRepository.flush()
+                scope.launch(Dispatchers.IO) { try { PhotoOcr.saveFiles(ctx, note.title, no) } catch (t: Throwable) { ErrorReporter.report(t, "直した文字をファイルに保存できませんでした") } }
+                view.refreshPaper()
+                toast(ctx, "直した文字を保存しました")
             },
         )
     }
@@ -1191,4 +1294,42 @@ private fun ToolChip(label: String, selected: Boolean, enabled: Boolean = true, 
     ) {
         Text(label, fontSize = 15.sp, color = when { selected -> Color.White; !enabled -> Color(0xFFBBBBBB); else -> Ink })
     }
+}
+
+
+/** 読み取った文字を行ごとに直す（v1.0.13）。直した文字は保存し、位置・大きさ・縦横はそのまま */
+@Composable
+private fun OcrEditDialog(
+    ocr: OcrPage,
+    onCopy: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (List<OcrLine>) -> Unit,
+) {
+    val texts = remember(ocr.id) { androidx.compose.runtime.mutableStateListOf(*ocr.lines.map { it.text }.toTypedArray()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("文字を直す（${ocr.lines.size} 行）") },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                Text("上から、読み取った順に並んでいます。（縦）は縦書きの行です。直した文字は、元の写真と同じ場所にそのまま出ます。",
+                    fontSize = 12.sp, color = Color(0xFF666666))
+                ocr.lines.forEachIndexed { i, l ->
+                    OutlinedTextField(
+                        value = texts[i], onValueChange = { texts[i] = it.replace("\n", "") },
+                        label = { Text("${i + 1}" + if (l.vertical) "（縦）" else "") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(ocr.lines.mapIndexed { i, l -> l.copy(text = texts[i]) }.filter { it.text.isNotBlank() }) }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onCopy(texts.filter { it.isNotBlank() }.joinToString("\n")) }) { Text("全部コピー") }
+                TextButton(onClick = onDismiss) { Text("閉じる") }
+            }
+        },
+    )
 }

@@ -152,4 +152,33 @@ class ShapeTest {
         val ob = json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0].beziers[0]
         assertEquals(null, ob.gradient); assertEquals(5, ob.fill)
     }
+
+    @Test fun ocrLineAndSave() {
+        // 縦長の行は縦書き
+        val v = jp.urushihara.handdraw.recog.PhotoOcr.toLine("吾輩は猫", floatArrayOf(100f, 50f, 160f, 300f), null)!!
+        assertTrue(v.vertical); assertEquals(60f, v.w); assertEquals(250f, v.h)
+        // 横長の行は横書き。4つの角から幅・高さ・傾きを取る
+        val h = jp.urushihara.handdraw.recog.PhotoOcr.toLine("春の訪れ", floatArrayOf(0f, 0f, 400f, 60f),
+            floatArrayOf(10f, 10f, 390f, 10f, 390f, 60f, 10f, 60f))!!
+        assertTrue(!h.vertical); assertEquals(380f, h.w); assertEquals(50f, h.h); assertEquals(0f, h.angle)
+        // 1文字だけの行（ページ番号など）は横書き扱い
+        assertTrue(!jp.urushihara.handdraw.recog.PhotoOcr.toLine("3", floatArrayOf(0f, 0f, 10f, 40f), null)!!.vertical)
+        // 縦書きのページは右の列から読む
+        val cols = listOf(v.copy(text = "左", x = 10f), v.copy(text = "右", x = 300f), v.copy(text = "中", x = 150f))
+        assertEquals(listOf("右", "中", "左"), jp.urushihara.handdraw.recog.PhotoOcr.readingOrder(cols).map { it.text })
+        // 保存して読み戻せる・前の版のページ（ocr なし）も読める
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val o = jp.urushihara.handdraw.model.OcrPage(image = "a.jpg", imgW = 1240, imgH = 1754, lines = listOf(v, h))
+        val n = Note(title = "OCR", pages = listOf(Page(ocr = o)))
+        val back = json.decodeFromString(ExportFile.serializer(), json.encodeToString(ExportFile.serializer(), ExportFile(notes = listOf(n))))
+        assertEquals(o, back.notes[0].pages[0].ocr)
+        assertEquals("吾輩は猫\n春の訪れ", o.fullText())
+        val old = """{"notes":[{"id":"x","title":"t","pages":[{"strokes":[]}]}]}"""
+        assertEquals(null, json.decodeFromString(ExportFile.serializer(), old).notes[0].pages[0].ocr)
+        // 写真は紙の中に縦横比を保って入る
+        val f = o.fit(1000f, 1414f)
+        assertTrue(1240 * f[0] <= 1000.5f && 1754 * f[0] <= 1414.5f)
+        // 写真の取り込み元は消しても良いように、使っている写真に入る
+        assertTrue(jp.urushihara.handdraw.data.NoteRepository.usedImages(listOf(n)).contains("a.jpg"))
+    }
 }
